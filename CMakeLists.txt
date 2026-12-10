@@ -7,40 +7,34 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 
+# Pin to a stable release (main branch mat use karo)
 FetchContent_Declare(
     preloader_android
     GIT_REPOSITORY https://github.com/LiteLDev/preloader-android.git
-    GIT_TAG        main
-    GIT_SHALLOW    TRUE)
-FetchContent_GetProperties(preloader_android)
-if(NOT preloader_android_POPULATED)
-    FetchContent_Populate(preloader_android)
-endif()
-
-FetchContent_Declare(
-    fmt
-    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-    GIT_TAG        11.2.0
-    GIT_SHALLOW    TRUE)
-FetchContent_GetProperties(fmt)
-if(NOT fmt_POPULATED)
-    FetchContent_Populate(fmt)
-endif()
+    GIT_TAG        0.2.3
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(preloader_android)
 
 add_library(ai_chat SHARED src/AiChatMod.cpp)
+
 target_include_directories(ai_chat PRIVATE
     "${preloader_android_SOURCE_DIR}/include"
-    "${fmt_SOURCE_DIR}/include")
-target_compile_definitions(ai_chat PRIVATE FMT_HEADER_ONLY=1)
+)
+
+# IMPORTANT: preloader ko properly link karo
+target_link_libraries(ai_chat PRIVATE preloader)
+
 target_compile_options(ai_chat PRIVATE
-    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+    -Wall -Wextra
+    -fvisibility=hidden
+    -fvisibility-inlines-hidden
+)
 
-find_library(LOG_LIB log)
-if(LOG_LIB)
-    target_link_libraries(ai_chat PRIVATE "${LOG_LIB}")
-endif()
-
-target_link_options(ai_chat PRIVATE -Wl,--unresolved-symbols=ignore-all)
+# YE LINE HATA DO (yeh problem ki wajah thi):
+# target_link_options(ai_chat PRIVATE -Wl,--unresolved-symbols=ignore-all)
 
 set_target_properties(ai_chat PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out"
+    OUTPUT_NAME "ai_chat"
+)
