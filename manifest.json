@@ -1,0 +1,8 @@
+{
+  "type": "preload-native",
+  "name": "AI Chat",
+  "author": "You",
+  "version": "1.0.0",
+  "entry": "libai_chat.so",
+  "minecraft_versions": []
+}
