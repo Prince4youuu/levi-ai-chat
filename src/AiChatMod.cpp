@@ -594,4 +594,231 @@ void askAi(const std::string &userText) {
   std::string body;
   const std::string key = trim(s.apiKey);
 
-  if (claude) {
+  if (claude) {    url = "https://api.anthropic.com/v1/messages";
+    headers = {{"content-type", "application/json"},
+               {"x-api-key", key},
+               {"anthropic-version", "2023-06-01"}};
+    body = "{\"model\":\"" + jsonEscape(model) + "\",\"max_tokens\":400,\"system\":\"" +
+           jsonEscape(s.persona) + "\",\"messages\":[";
+  } else {
+    url = "https://api.openai.com/v1/chat/completions";
+    headers = {{"content-type", "application/json"},
+               {"Authorization", "Bearer " + key}};
+    body = "{\"model\":\"" + jsonEscape(model) +
+           "\",\"messages\":[{\"role\":\"system\",\"content\":\"" +
+           jsonEscape(s.persona) + "\"}";
+  }
+  for (size_t i = 0; i < convo.size(); ++i) {
+    if (claude && i > 0) body += ",";
+    if (!claude) body += ",";
+    body += "{\"role\":\"" + convo[i].first + "\",\"content\":\"" +
+            jsonEscape(convo[i].second) + "\"}";
+  }
+  body += "]}";
+
+  const HttpResult res = httpPost(url, headers, body);
+
+  std::string reply;
+  std::string error;
+  if (!res.error.empty()) {
+    error = res.error;
+  } else if (res.status >= 200 && res.status < 300) {
+    if (!extractJsonString(res.body, claude ? "text" : "content", reply) || reply.empty())
+      error = "Empty reply from the AI";
+  } else {
+    std::string msg;
+    extractJsonString(res.body, "message", msg);
+    error = "Error " + std::to_string(res.status) + (msg.empty() ? "" : ": " + msg);
+    if (res.status == 401) error = "Error 401: API key rejected. Check your key.";
+  }
+
+  if (g_shuttingDown.load()) return;
+
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (error.empty()) {
+      g_convo.emplace_back("assistant", reply);
+    } else if (!g_convo.empty() && g_convo.back().first == "user") {
+      g_convo.pop_back(); // keep the API history alternating
+    }
+    g_status.clear();
+  }
+  if (error.empty()) addDisplay(false, reply);
+  else addDisplay(false, "[" + error + "]");
+  LOGI("request done (status %d)", res.status);
+}
+
+void startSend() {
+  if (g_busy.exchange(true)) return; // already waiting for a reply
+
+  std::string text;
+  Settings s;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    text = trim(g_pendingMessage);
+    s = g_settings;
+  }
+  if (text.empty()) {
+    g_busy = false;
+    return;
+  }
+  if (text.size() > 600) text.resize(600);
+  if (trim(s.apiKey).empty()) {
+    g_busy = false;
+    addDisplay(false, "[Paste your API key in the AI Chat settings first]");
+    return;
+  }
+
+  addDisplay(true, text);
+  setStatus("AI is thinking...");
+
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_workers.emplace_back([text]() {
+    try {
+      askAi(text);
+    } catch (...) {
+      if (!g_shuttingDown.load()) addDisplay(false, "[Something went wrong]");
+    }
+    g_busy = false;
+  });
+}
+
+void clearChat() {
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_display.clear();
+    g_convo.clear();
+    g_status.clear();
+  }
+  refreshHud();
+}
+
+// ---------------------------------------------------------------------------
+// Menu callbacks
+// ---------------------------------------------------------------------------
+
+void onToggle(std::string_view moduleId, bool enabled) {
+  if (moduleId != kModuleId) return;
+  g_enabled = enabled;
+  refreshHud();
+}
+
+void onConfigChanged(std::string_view moduleId, std::string_view key,
+                     std::string_view value) {
+  if (moduleId != kModuleId) return;
+
+  bool persist = true;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (key == "provider") g_settings.provider = std::clamp(toInt(value, 0), 0, 1);
+    else if (key == "apiKey") g_settings.apiKey = std::string(value);
+    else if (key == "model") g_settings.model = std::string(value);
+    else if (key == "persona") {
+      if (!trim(std::string(value)).empty()) g_settings.persona = std::string(value);
+    } else if (key == "textSize") g_settings.textSize = std::clamp(toInt(value, 16), 10, 32);
+    else if (key == "posX") g_settings.posX = std::clamp(toInt(value, 0), 0, 100);
+    else if (key == "posY") g_settings.posY = std::clamp(toInt(value, 65), 0, 100);
+    else if (key == "maxLines") g_settings.maxLines = std::clamp(toInt(value, 8), 3, 20);
+    else if (key == "showHud") g_settings.showHud = toBool(value, true);
+    else if (key == "message") {
+      g_pendingMessage = std::string(value);
+      persist = false;
+    } else {
+      persist = false;
+    }
+  }
+
+  if (key == "send") {
+    if (toBool(value, true)) startSend();
+    return;
+  }
+  if (key == "clear") {
+    clearChat();
+    return;
+  }
+  if (persist) saveSettings();
+  refreshHud();
+}
+
+// ---------------------------------------------------------------------------
+// Mod lifecycle
+// ---------------------------------------------------------------------------
+
+class AiChatMod {
+public:
+  bool load(pl::mod::ModContext &context) {
+    g_vm = context.javaVm();
+    g_shuttingDown = false;
+    try {
+      std::filesystem::create_directories(context.dataDir());
+    } catch (...) {
+    }
+    g_settingsPath = (context.dataDir() / "settings.txt").string();
+    loadSettings();
+
+    Settings s;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      s = g_settings;
+    }
+
+    using pl::modmenu::ConfigType;
+    const bool ok =
+        pl::modmenu::ModuleBuilder(kModuleId, "AI Chat")
+            .description("Chat with Claude or ChatGPT right inside the game.")
+            .defaultEnabled(false)
+            .onToggle(onToggle)
+            .config("provider", "AI (Claude / ChatGPT)", ConfigType::Radio,
+                    std::to_string(s.provider), "Claude,ChatGPT")
+            .config("apiKey", "API key (stays on this phone)", ConfigType::Text,
+                    s.apiKey)
+            .config("message", "Your message", ConfigType::Text, "")
+            .config("send", "Send", ConfigType::Button, "true")
+            .config("clear", "Clear chat", ConfigType::Button, "true")
+            .config("showHud", "Show chat on screen", ConfigType::Toggle,
+                    s.showHud ? "true" : "false")
+            .config("textSize", "Text size", ConfigType::SliderInt,
+                    std::to_string(s.textSize), "10", "32")
+            .config("maxLines", "Lines shown", ConfigType::SliderInt,
+                    std::to_string(s.maxLines), "3", "20")
+            .config("posX", "Position left-right", ConfigType::SliderInt,
+                    std::to_string(s.posX), "0", "100")
+            .config("posY", "Position up-down", ConfigType::SliderInt,
+                    std::to_string(s.posY), "0", "100")
+            .config("model", "Model (blank = default)", ConfigType::Text, s.model)
+            .config("persona", "AI personality", ConfigType::Text, s.persona)
+            .onConfigChanged(onConfigChanged)
+            .registerModule();
+    LOGI("load: module registered = %d", ok ? 1 : 0);
+    return ok;
+  }
+
+  bool enable(pl::mod::ModContext &) { return true; }
+
+  bool disable(pl::mod::ModContext &) {
+    g_enabled = false;
+    pl::modmenu::submitDrawCommands(kModuleId, {});
+    return true;
+  }
+
+  bool unload(pl::mod::ModContext &) {
+    g_shuttingDown = true;
+    g_enabled = false;
+    std::vector<std::thread> workers;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      workers.swap(g_workers);
+    }
+    for (auto &t : workers)
+      if (t.joinable()) t.join();
+    pl::modmenu::submitDrawCommands(kModuleId, {});
+    pl::modmenu::unregisterModule(kModuleId);
+    return true;
+  }
+};
+
+AiChatMod g_mod;
+
+} // namespace
+
+PL_REGISTER_MOD(AiChatMod, g_mod)
