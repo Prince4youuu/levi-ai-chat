@@ -7,34 +7,54 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 
-# Pin to a stable release (main branch mat use karo)
+# Headers from the exact preloader version that LeviLaunchroid bundles.
 FetchContent_Declare(
     preloader_android
     GIT_REPOSITORY https://github.com/LiteLDev/preloader-android.git
-    GIT_TAG        0.2.3
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(preloader_android)
+    GIT_TAG        cc08b40a31471d3e2dedb267f5f17b28da2b0604)
+FetchContent_GetProperties(preloader_android)
+if(NOT preloader_android_POPULATED)
+    FetchContent_Populate(preloader_android)
+endif()
+
+# fmt is used header-only (the preloader headers include it).
+FetchContent_Declare(
+    fmt
+    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
+    GIT_TAG        11.2.0
+    GIT_SHALLOW    TRUE)
+FetchContent_GetProperties(fmt)
+if(NOT fmt_POPULATED)
+    FetchContent_Populate(fmt)
+endif()
+
+# Empty stand-in named libpreloader.so. It is NOT shipped. Linking against it
+# only makes our .so record "I need libpreloader.so", so at runtime Android
+# resolves pl::modmenu::* from the launcher's already-loaded real preloader.
+file(WRITE "${CMAKE_BINARY_DIR}/stub/stub.cpp"
+     "extern \"C\" void levi_ai_chat_stub() {}\n")
+add_library(preloader_stub SHARED "${CMAKE_BINARY_DIR}/stub/stub.cpp")
+set_target_properties(preloader_stub PROPERTIES
+    OUTPUT_NAME preloader
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/stub")
 
 add_library(ai_chat SHARED src/AiChatMod.cpp)
-
 target_include_directories(ai_chat PRIVATE
     "${preloader_android_SOURCE_DIR}/include"
-)
-
-# IMPORTANT: preloader ko properly link karo
-target_link_libraries(ai_chat PRIVATE preloader)
-
+    "${fmt_SOURCE_DIR}/include")
+target_compile_definitions(ai_chat PRIVATE FMT_HEADER_ONLY=1)
 target_compile_options(ai_chat PRIVATE
-    -Wall -Wextra
-    -fvisibility=hidden
-    -fvisibility-inlines-hidden
-)
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
 
-# YE LINE HATA DO (yeh problem ki wajah thi):
-# target_link_options(ai_chat PRIVATE -Wl,--unresolved-symbols=ignore-all)
+find_library(LOG_LIB log)
+target_link_libraries(ai_chat PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(ai_chat PRIVATE "${LOG_LIB}")
+endif()
+
+# The symbols themselves come from the launcher at runtime.
+target_link_options(ai_chat PRIVATE -Wl,--unresolved-symbols=ignore-all)
 
 set_target_properties(ai_chat PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out"
-    OUTPUT_NAME "ai_chat"
-)
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
