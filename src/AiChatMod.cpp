@@ -36,7 +36,7 @@ constexpr const char *kModuleId = "ai_chat.module";
 // ---------------------------------------------------------------------------
 
 struct Settings {
-  int provider = 0; // 0 = Claude, 1 = ChatGPT
+  int provider = 0; // 0 = Claude, 1 = ChatGPT, 2 = Groq (free), 3 = Gemini (free)
   std::string apiKey;
   std::string model; // empty = default for the provider
   std::string persona =
@@ -70,6 +70,8 @@ std::vector<std::thread> g_workers;
 
 const char *kDefaultClaudeModel = "claude-haiku-5-5";
 const char *kDefaultOpenAiModel = "gpt-4o-mini";
+const char *kDefaultGroqModel = "llama-3.3-70b-versatile";
+const char *kDefaultGeminiModel = "gemini-flash-latest";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers: JSON escape / extract, settings file
@@ -268,7 +270,7 @@ void loadSettings() {
     if (eq == std::string::npos) continue;
     const std::string k = line.substr(0, eq);
     const std::string v = decodeLine(line.substr(eq + 1));
-    if (k == "provider") s.provider = std::clamp(toInt(v, 0), 0, 1);
+    if (k == "provider") s.provider = std::clamp(toInt(v, 0), 0, 3);
     else if (k == "apiKey") s.apiKey = v;
     else if (k == "model") s.model = v;
     else if (k == "persona" && !v.empty()) s.persona = v;
@@ -585,23 +587,30 @@ void askAi(const std::string &userText) {
   }
 
   const bool claude = s.provider == 0;
-  const std::string model = !trim(s.model).empty()
-                                ? trim(s.model)
-                                : (claude ? kDefaultClaudeModel : kDefaultOpenAiModel);
+  const char *defaultModel = kDefaultClaudeModel;
+  if (s.provider == 1) defaultModel = kDefaultOpenAiModel;
+  else if (s.provider == 2) defaultModel = kDefaultGroqModel;
+  else if (s.provider == 3) defaultModel = kDefaultGeminiModel;
+  const std::string model = !trim(s.model).empty() ? trim(s.model) : defaultModel;
 
   std::string url;
   std::vector<std::pair<std::string, std::string>> headers;
   std::string body;
   const std::string key = trim(s.apiKey);
 
-  if (claude) {    url = "https://api.anthropic.com/v1/messages";
+  if (claude) {
+    url = "https://api.anthropic.com/v1/messages";
     headers = {{"content-type", "application/json"},
                {"x-api-key", key},
                {"anthropic-version", "2023-06-01"}};
     body = "{\"model\":\"" + jsonEscape(model) + "\",\"max_tokens\":400,\"system\":\"" +
            jsonEscape(s.persona) + "\",\"messages\":[";
   } else {
+    // ChatGPT, Groq and Gemini all speak the OpenAI chat format.
     url = "https://api.openai.com/v1/chat/completions";
+    if (s.provider == 2) url = "https://api.groq.com/openai/v1/chat/completions";
+    else if (s.provider == 3)
+      url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
     headers = {{"content-type", "application/json"},
                {"Authorization", "Bearer " + key}};
     body = "{\"model\":\"" + jsonEscape(model) +
@@ -710,7 +719,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
   bool persist = true;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (key == "provider") g_settings.provider = std::clamp(toInt(value, 0), 0, 1);
+    if (key == "provider") g_settings.provider = std::clamp(toInt(value, 0), 0, 3);
     else if (key == "apiKey") g_settings.apiKey = std::string(value);
     else if (key == "model") g_settings.model = std::string(value);
     else if (key == "persona") {
@@ -765,11 +774,12 @@ public:
     using pl::modmenu::ConfigType;
     const bool ok =
         pl::modmenu::ModuleBuilder(kModuleId, "AI Chat")
-            .description("Chat with Claude or ChatGPT right inside the game.")
+            .description("Chat with Claude, ChatGPT, Groq or Gemini inside the game.")
             .defaultEnabled(false)
             .onToggle(onToggle)
-            .config("provider", "AI (Claude / ChatGPT)", ConfigType::Radio,
-                    std::to_string(s.provider), "Claude,ChatGPT")
+            .config("provider", "AI provider", ConfigType::Radio,
+                    std::to_string(s.provider),
+                    "Claude,ChatGPT,Groq (free),Gemini (free)")
             .config("apiKey", "API key (stays on this phone)", ConfigType::Text,
                     s.apiKey)
             .config("message", "Your message", ConfigType::Text, "")
