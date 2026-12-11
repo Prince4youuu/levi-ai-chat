@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <chrono>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -49,6 +50,7 @@ struct Settings {
   int posY = 65;
   int maxLines = 8;
   bool showHud = true;
+  bool speak = false; // read replies out loud (phone's built-in voice)
 };
 
 struct ChatLine {
@@ -258,6 +260,7 @@ void saveSettings() {
   f << "posY=" << s.posY << "\n";
   f << "maxLines=" << s.maxLines << "\n";
   f << "showHud=" << (s.showHud ? "true" : "false") << "\n";
+  f << "speak=" << (s.speak ? "true" : "false") << "\n";
 }
 
 void loadSettings() {
@@ -280,6 +283,7 @@ void loadSettings() {
     else if (k == "posY") s.posY = std::clamp(toInt(v, 65), 0, 100);
     else if (k == "maxLines") s.maxLines = std::clamp(toInt(v, 8), 3, 20);
     else if (k == "showHud") s.showHud = toBool(v, true);
+    else if (k == "speak") s.speak = toBool(v, false);
   }
   std::lock_guard<std::mutex> lock(g_mutex);
   g_settings = s;
@@ -574,6 +578,104 @@ void addDisplay(bool fromUser, const std::string &text) {
 // Talking to the AI
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Voice output: Android's built-in TextToSpeech (via JNI). Best effort.
+// ---------------------------------------------------------------------------
+
+jobject g_tts = nullptr; // global ref, guarded by g_ttsMutex
+std::mutex g_ttsMutex;
+
+JNIEnv *attachEnv(bool &attached) {
+  attached = false;
+  if (!g_vm) return nullptr;
+  JNIEnv *env = nullptr;
+  const jint st = g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+  if (st == JNI_OK) return env;
+  if (st != JNI_EDETACHED) return nullptr;
+#ifdef __ANDROID__
+  if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+#else
+  if (g_vm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr) != JNI_OK)
+    return nullptr;
+#endif
+  attached = true;
+  return env;
+}
+
+void speakText(const std::string &textIn) {
+  std::string text = textIn;
+  if (text.size() > 700) text.resize(700);
+  bool attached = false;
+  JNIEnv *env = attachEnv(attached);
+  if (!env) return;
+  env->PushLocalFrame(32);
+  auto clearEx = [&]() {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  };
+
+  std::lock_guard<std::mutex> lock(g_ttsMutex);
+  if (!g_tts) {
+    jclass at = env->FindClass("android/app/ActivityThread");
+    jobject app = nullptr;
+    if (at) {
+      jmethodID cur = env->GetStaticMethodID(at, "currentApplication",
+                                             "()Landroid/app/Application;");
+      if (cur) app = env->CallStaticObjectMethod(at, cur);
+    }
+    clearEx();
+    jclass ttsCls = env->FindClass("android/speech/tts/TextToSpeech");
+    jmethodID ctor = ttsCls ? env->GetMethodID(
+        ttsCls, "<init>",
+        "(Landroid/content/Context;Landroid/speech/tts/TextToSpeech$OnInitListener;)V")
+                            : nullptr;
+    clearEx();
+    if (app && ctor) {
+      jobject obj = env->NewObject(ttsCls, ctor, app, static_cast<jobject>(nullptr));
+      clearEx();
+      if (obj) g_tts = env->NewGlobalRef(obj);
+    }
+  }
+  if (g_tts) {
+    jclass ttsCls = env->GetObjectClass(g_tts);
+    jmethodID speak = env->GetMethodID(
+        ttsCls, "speak",
+        "(Ljava/lang/CharSequence;ILandroid/os/Bundle;Ljava/lang/String;)I");
+    clearEx();
+    if (speak) {
+      jstring jt = env->NewStringUTF(text.c_str());
+      jstring id = env->NewStringUTF("ai_chat");
+      // The voice engine starts up in the background: retry for a few seconds.
+      for (int i = 0; i < 24 && !g_shuttingDown.load(); ++i) {
+        const jint r = env->CallIntMethod(g_tts, speak, jt, 0,
+                                          static_cast<jobject>(nullptr), id);
+        clearEx();
+        if (r == 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      }
+    }
+  }
+  env->PopLocalFrame(nullptr);
+  if (attached) g_vm->DetachCurrentThread();
+}
+
+void shutdownTts() {
+  bool attached = false;
+  JNIEnv *env = attachEnv(attached);
+  std::lock_guard<std::mutex> lock(g_ttsMutex);
+  if (env && g_tts) {
+    jclass c = env->GetObjectClass(g_tts);
+    jmethodID stop = env->GetMethodID(c, "stop", "()I");
+    jmethodID shut = env->GetMethodID(c, "shutdown", "()V");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (stop) env->CallIntMethod(g_tts, stop);
+    if (shut) env->CallVoidMethod(g_tts, shut);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteGlobalRef(g_tts);
+  }
+  g_tts = nullptr;
+  if (env && attached) g_vm->DetachCurrentThread();
+}
+
 void askAi(const std::string &userText) {
   Settings s;
   std::vector<std::pair<std::string, std::string>> convo;
@@ -653,8 +755,22 @@ void askAi(const std::string &userText) {
     }
     g_status.clear();
   }
-  if (error.empty()) addDisplay(false, reply);
-  else addDisplay(false, "[" + error + "]");
+  if (error.empty()) {
+    addDisplay(false, reply);
+    bool say;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      say = g_settings.speak;
+    }
+    if (say) {
+      try {
+        speakText(reply);
+      } catch (...) {
+      }
+    }
+  } else {
+    addDisplay(false, "[" + error + "]");
+  }
   LOGI("request done (status %d)", res.status);
 }
 
@@ -730,6 +846,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "posY") g_settings.posY = std::clamp(toInt(value, 65), 0, 100);
     else if (key == "maxLines") g_settings.maxLines = std::clamp(toInt(value, 8), 3, 20);
     else if (key == "showHud") g_settings.showHud = toBool(value, true);
+    else if (key == "speak") g_settings.speak = toBool(value, false);
     else if (key == "message") {
       g_pendingMessage = std::string(value);
       persist = false;
@@ -805,6 +922,8 @@ public:
             .config("persona", "AI personality", ConfigType::Text, s.persona)
             .config("showHud", "Show chat on screen", ConfigType::Toggle,
                     s.showHud ? "true" : "false")
+            .config("speak", "Voice: read replies out loud", ConfigType::Toggle,
+                    s.speak ? "true" : "false")
             .config("textSize", "Text size", ConfigType::SliderInt,
                     std::to_string(s.textSize), "10", "32")
             .config("maxLines", "Lines shown", ConfigType::SliderInt,
@@ -838,6 +957,7 @@ public:
     }
     for (auto &t : workers)
       if (t.joinable()) t.join();
+    shutdownTts();
     pl::modmenu::submitDrawCommands(kModuleId, {});
     pl::modmenu::unregisterModule(kModuleId);
     pl::modmenu::unregisterModule(kSettingsId);
