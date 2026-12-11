@@ -24,6 +24,7 @@
 #include <vector>
 
 #include <pl/Mod.hpp>
+#include <pl/Input.hpp>
 #include <pl/ModMenu.hpp>
 #include <pl/ModMenuConfig.hpp>
 
@@ -53,7 +54,7 @@ struct Settings {
   int posX = 0;
   int posY = 65;
   int maxLines = 8;
-  bool showHud = true;
+  bool showHud = false; // old chat-log panel (the speech bubble replaces it)
   bool speak = false; // read replies out loud (phone's built-in voice)
   bool companion = true; // show the ghost friend
   int voicePitch = 100;  // percent
@@ -63,6 +64,7 @@ struct Settings {
   std::string name;      // friend's name (empty = default)
   int hairColor = 0, hairStyle = 0, eyeColor = 0, outfit = 0;
   int accessory = 0, pet = 1, theme = 0;
+  int friendX = 88, friendY = 40, friendSize = 100; // where she stands (percent)
 };
 
 struct ChatLine {
@@ -86,7 +88,7 @@ std::thread g_ticker;
 
 const char *kDefaultClaudeModel = "claude-haiku-5-5";
 const char *kDefaultOpenAiModel = "gpt-4o-mini";
-const char *kDefaultGroqModel = "llama-3.3-70b-versatile";
+const char *kDefaultGroqModel = "openai/gpt-oss-120b";
 const char *kDefaultGeminiModel = "gemini-3.6-flash";
 
 // ---------------------------------------------------------------------------
@@ -272,7 +274,7 @@ void saveSettings() {
   f << "posX=" << s.posX << "\n";
   f << "posY=" << s.posY << "\n";
   f << "maxLines=" << s.maxLines << "\n";
-  f << "showHud=" << (s.showHud ? "true" : "false") << "\n";
+  f << "logPanel=" << (s.showHud ? "true" : "false") << "\n";
   f << "speak=" << (s.speak ? "true" : "false") << "\n";
   f << "companion=" << (s.companion ? "true" : "false") << "\n";
   f << "voicePitch=" << s.voicePitch << "\n";
@@ -282,7 +284,8 @@ void saveSettings() {
   f << "name=" << encodeLine(s.name) << "\n";
   f << "hairColor=" << s.hairColor << "\nhairStyle=" << s.hairStyle << "\neyeColor=" << s.eyeColor
     << "\noutfit=" << s.outfit << "\naccessory=" << s.accessory << "\npet=" << s.pet
-    << "\ntheme=" << s.theme << "\n";
+    << "\ntheme=" << s.theme << "\nfriendX=" << s.friendX << "\nfriendY=" << s.friendY
+    << "\nfriendSize=" << s.friendSize << "\n";
 }
 
 void loadSettings() {
@@ -304,7 +307,7 @@ void loadSettings() {
     else if (k == "posX") s.posX = std::clamp(toInt(v, 0), 0, 100);
     else if (k == "posY") s.posY = std::clamp(toInt(v, 65), 0, 100);
     else if (k == "maxLines") s.maxLines = std::clamp(toInt(v, 8), 3, 20);
-    else if (k == "showHud") s.showHud = toBool(v, true);
+    else if (k == "logPanel") s.showHud = toBool(v, false);
     else if (k == "speak") s.speak = toBool(v, false);
     else if (k == "companion") s.companion = toBool(v, true);
     else if (k == "voicePitch") s.voicePitch = std::clamp(toInt(v, 100), 50, 200);
@@ -319,6 +322,9 @@ void loadSettings() {
     else if (k == "accessory") s.accessory = std::clamp(toInt(v, 0), 0, 5);
     else if (k == "pet") s.pet = std::clamp(toInt(v, 1), 0, 3);
     else if (k == "theme") s.theme = std::clamp(toInt(v, 0), 0, 4);
+    else if (k == "friendX") s.friendX = std::clamp(toInt(v, 88), 0, 100);
+    else if (k == "friendY") s.friendY = std::clamp(toInt(v, 40), 0, 100);
+    else if (k == "friendSize") s.friendSize = std::clamp(toInt(v, 100), 50, 200);
   }
   std::lock_guard<std::mutex> lock(g_mutex);
   g_settings = s;
@@ -533,6 +539,9 @@ enum Emotion { EmoIdle = 0, EmoHappy, EmoSad, EmoSurprised, EmoAngry, EmoLove,
                EmoScared, EmoLaugh, EmoShy, EmoThinking };
 
 std::atomic<bool> g_screenOpen{false};
+std::atomic<bool> g_barOpen{false};   // small typing bar on the game screen
+std::atomic<bool> g_typing{false};    // keyboard is up and feeds the text box
+std::atomic<double> g_bubbleUntil{0.0};
 std::atomic<int> g_sendCount{0};
 std::atomic<int> g_scroll{0};
 std::atomic<int> g_emotion{EmoIdle};
@@ -1087,9 +1096,75 @@ const Theme kThemes[5] = {
     {0xFF8A7CFFu, 0xF015172Bu, 0xFF2B2F5Cu, 0xFFFFFFFFu, 0x33000000u, 0xFF353A72u, 0xFFFFFFFFu,
      0xFF6A5BE0u, 0xFFFFFFFFu, 0xFF23264Au, 0xFFFFFFFFu, 0xFF8F93C9u, 0xFFFFE680u}};
 
+struct Rect {
+  float x = 0, y = 0, w = 0, h = 0;
+  bool has(float px, float py) const { return px >= x && px <= x + w && py >= y && py <= y + h; }
+};
+
+struct ScreenLayout {
+  Rect panel, close, input, send, area;
+  float leftW;
+};
+ScreenLayout screenLayout(float W, float H) {
+  ScreenLayout L;
+  L.panel = {W * 0.05f, H * 0.05f, W * 0.90f, H * 0.90f};
+  L.leftW = std::min(L.panel.w * 0.30f, 300.0f);
+  L.close = {L.panel.x + L.panel.w - 54, L.panel.y + 5, 44, 36};
+  const float ax = L.panel.x + L.leftW + 10, aw = L.panel.w - L.leftW - 30;
+  L.input = {ax, L.panel.y + 54, aw, 46};
+  L.send = {ax + aw - 112, L.panel.y + 58, 106, 38};
+  L.area = {ax, L.panel.y + 110, aw, L.panel.h - 110 - 34};
+  return L;
+}
+
+struct CompactLayout {
+  Rect bar, barSend, barClose, friendHit, pillChat, pillHist;
+  float cx, cy, k, groundY;
+};
+CompactLayout compactLayout(const Settings &s, float W, float H) {
+  CompactLayout L;
+  const bool girl = s.character != 0;
+  L.k = 0.75f * (H / 720.0f) * static_cast<float>(s.friendSize) / 100.0f;
+  const float k = L.k;
+  const float halfW = (girl ? 80.0f : 70.0f) * k;
+  L.cx = std::clamp(W * static_cast<float>(s.friendX) / 100.0f, halfW + 4, W - halfW - 4);
+  const float below = (girl ? 124.0f : 78.0f) * k; // head centre -> feet
+  const float top = (girl ? 96.0f : 70.0f) * k;
+  L.cy = std::clamp(H * static_cast<float>(s.friendY) / 100.0f, top + 8, H - below - 52);
+  L.groundY = L.cy + below;
+  L.friendHit = {L.cx - halfW, L.cy - top, halfW * 2, top + below + 6};
+  const float py = L.groundY + 10;
+  L.pillChat = {L.cx - 72, py, 64, 30};
+  L.pillHist = {L.cx + 2, py, 84, 30};
+  L.pillHist.x = L.cx + 2;
+  const float bw = std::min(W * 0.74f, 860.0f);
+  L.bar = {(W - bw) / 2, std::max(8.0f, H * 0.04f), bw, 56};
+  L.barClose = {L.bar.x + L.bar.w - 56, L.bar.y + 8, 48, 40};
+  L.barSend = {L.barClose.x - 8 - 110, L.bar.y + 8, 110, 40};
+  return L;
+}
+
+uint32_t fadeColor(uint32_t c, float a) {
+  const uint32_t al = static_cast<uint32_t>(static_cast<float>(c >> 24) * std::clamp(a, 0.0f, 1.0f));
+  return (al << 24) | (c & 0x00FFFFFFu);
+}
+
+std::string tailFit(const std::string &text, size_t fit) {
+  if (text.size() <= fit) return text;
+  size_t start = text.size() - fit;
+  while (start < text.size() && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) ++start;
+  return text.substr(start);
+}
+
+void drawButton(CmdList &v, const Rect &r, uint32_t bg, uint32_t fg, const std::string &label, float size) {
+  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 16.0f), bg);
+  dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, fg, label, -2.0f);
+}
+
 void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
                     const std::string &status, float W, float H, double t) {
-  const float px = W * 0.05f, py = H * 0.05f, pw = W * 0.90f, ph = H * 0.90f;
+  const ScreenLayout L = screenLayout(W, H);
+  const float px = L.panel.x, py = L.panel.y, pw = L.panel.w, ph = L.panel.h;
   const Theme &th = kThemes[std::clamp(s.theme, 0, 4)];
   const std::string who = charNameOf(s);
   dRect(v, px - 2, py - 2, pw + 4, ph + 4, 20, th.border);
@@ -1098,10 +1173,11 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
 
   const int emo = currentEmotion(t);
   dText(v, px + 20, py + 31, 22, th.titleText, who + " - your cute friend");
-  dText(v, px + pw - 20, py + 31, 18, th.titleText, std::string("mood: ") + emotionName(emo), -1.0f);
+  dText(v, L.close.x - 10, py + 31, 18, th.titleText, std::string("mood: ") + emotionName(emo), -1.0f);
+  drawButton(v, L.close, th.border, 0xFFFFFFFFu, "X", 20);
 
-  // ghost on the left
-  const float leftW = std::min(pw * 0.30f, 300.0f);
+  // friend on the left
+  const float leftW = L.leftW;
   const bool girl = s.character != 0;
   const float k = std::clamp(std::min(leftW / 145.0f, (ph - 150.0f) / (girl ? 215.0f : 210.0f)), 0.5f, 2.2f);
   const float gcx = px + leftW / 2.0f;
@@ -1110,9 +1186,27 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
   drawFriend(v, s, gcx, gcy, k, t, emo, t < g_talkUntil.load());
   dText(v, gcx, gcy + (girl ? 150 : 100) * k, 17, th.hint, emotionName(emo), -2.0f);
 
+  // input bar (top, so the keyboard never hides it)
+  std::string pending;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    pending = g_pendingMessage;
+  }
+  const bool typing = g_typing.load();
+  dRect(v, L.input.x - 2, L.input.y - 2, L.input.w + 4, L.input.h + 4, 16, typing ? th.accent : th.border);
+  dRect(v, L.input.x, L.input.y, L.input.w, L.input.h, 14, th.input);
+  const size_t fitIn = static_cast<size_t>(std::max(8.0f, (L.input.w - 140) / 10.0f));
+  if (pending.empty() && !typing) {
+    dText(v, L.input.x + 14, L.input.y + 30, 18, th.hint, "Tap here to type a message...");
+  } else {
+    std::string shown = tailFit(pending, fitIn);
+    if (typing && std::fmod(t, 1.0) < 0.5) shown += "|";
+    dText(v, L.input.x + 14, L.input.y + 30, 18, th.inputText, shown);
+  }
+  drawButton(v, L.send, th.accent, 0xFFFFFFFFu, "Send", 18);
+
   // chat area
-  const float ax = px + leftW + 10, aw = pw - leftW - 30;
-  const float ay = py + 56, ah = ph - 56 - 84;
+  const float ax = L.area.x, aw = L.area.w, ay = L.area.y, ah = L.area.h;
   dRect(v, ax, ay, aw, ah, 12, th.area);
 
   const float bs = static_cast<float>(std::clamp(s.textSize, 14, 24));
@@ -1144,9 +1238,8 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
   int scroll = std::clamp(g_scroll.load(), 0, maxScroll);
   g_scroll = scroll;
 
-  if (bubbles.empty()) {
-    dText(v, ax + aw / 2, ay + ah / 2, 20, th.hint, "Say hi to " + who + "! Tap Type, write, then Send.", -2.0f);
-  }
+  if (bubbles.empty())
+    dText(v, ax + aw / 2, ay + ah / 2, 20, th.hint, "Say hi to " + who + "!", -2.0f);
   float cursor = ay + ah - 8.0f + static_cast<float>(scroll);
   for (size_t i = bubbles.size(); i-- > 0;) {
     const Bubble &b = bubbles[i];
@@ -1155,31 +1248,89 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
       const float bx = b.user ? ax + aw - 10 - b.w : ax + 10;
       dRect(v, bx, top, b.w, b.h, 14, b.user ? th.bubUser : th.bubAI);
       for (size_t li = 0; li < b.lines.size(); ++li)
-        dText(v, bx + 12, top + 8 + bs * 0.95f + static_cast<float>(li) * lineH, bs, b.user ? th.bubUserText : th.bubAIText, b.lines[li]);
+        dText(v, bx + 12, top + 8 + bs * 0.95f + static_cast<float>(li) * lineH, bs,
+              b.user ? th.bubUserText : th.bubAIText, b.lines[li]);
     }
     cursor = top - 8.0f;
   }
-  if (scroll > 0) dText(v, ax + aw - 12, ay + 20, 14, th.accent, "older messages (Down = newest)", -1.0f);
+  if (scroll > 0) dText(v, ax + aw - 12, ay + 20, 14, th.accent, "older messages - drag down for newer", -1.0f);
+  dText(v, px + pw / 2, py + ph - 10, 14, th.hint, "Tap the bar to type | drag the chat to scroll | X = close", -2.0f);
+}
 
-  // input bar
-  std::string pending;
-  {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    pending = g_pendingMessage;
+// The everyday view: she stands on your screen, her reply pops up above her head,
+// and a small typing bar appears at the top when you tap her.
+void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
+                 const std::string &status, float W, float H, double t) {
+  const CompactLayout L = compactLayout(s, W, H);
+  const Theme &th = kThemes[std::clamp(s.theme, 0, 4)];
+  const int emo = currentEmotion(t);
+  const bool girl = s.character != 0;
+
+  if (s.companion) {
+    drawFriend(v, s, L.cx, L.cy, L.k, t, emo, t < g_talkUntil.load());
+    drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
+    drawButton(v, L.pillHist, th.border, 0xFFFFFFFFu, "History", 15);
+
+    // speech bubble above her head
+    std::string text;
+    float alpha = 1.0f;
+    if (!status.empty()) {
+      const int n = static_cast<int>(std::fmod(t * 2.5, 3.0)) + 1;
+      text = std::string(static_cast<size_t>(n), '.');
+    } else if (t < g_bubbleUntil.load()) {
+      for (size_t i = display.size(); i-- > 0;)
+        if (!display[i].fromUser) {
+          text = display[i].text;
+          break;
+        }
+      alpha = static_cast<float>(std::clamp(g_bubbleUntil.load() - t, 0.0, 1.0));
+    }
+    if (!text.empty()) {
+      const float bs = std::clamp(static_cast<float>(s.textSize), 14.0f, 22.0f) * std::max(0.8f, H / 720.0f);
+      const float maxW = std::min(W * 0.36f, 420.0f);
+      const size_t maxChars = static_cast<size_t>(std::max(8.0f, (maxW - 24.0f) / (bs * 0.55f)));
+      auto lines = wrapText(text, maxChars);
+      if (lines.size() > 7) {
+        lines.resize(7);
+        lines.back() += "...";
+      }
+      size_t longest = 1;
+      for (const auto &l : lines) longest = std::max(longest, l.size());
+      const float bw = std::min(maxW, static_cast<float>(longest) * bs * 0.55f + 24.0f);
+      const float lh = bs * 1.3f;
+      const float bh = static_cast<float>(lines.size()) * lh + 16.0f;
+      const float headTop = L.cy - (girl ? 78.0f : 58.0f) * L.k - 14.0f;
+      const float bx = std::clamp(L.cx - bw / 2, 8.0f, W - bw - 8.0f);
+      const float by = std::max(8.0f, headTop - bh - 12.0f);
+      dRect(v, bx - 2, by - 2, bw + 4, bh + 4, 16, fadeColor(th.border, alpha));
+      dRect(v, bx, by, bw, bh, 14, fadeColor(0xFFFFFFFFu, alpha));
+      const float tx = std::clamp(L.cx, bx + 20, bx + bw - 20);
+      dTri(v, tx - 9, by + bh - 1, tx + 9, by + bh - 1, L.cx, std::min(headTop + 4, by + bh + 16), fadeColor(0xFFFFFFFFu, alpha));
+      for (size_t i = 0; i < lines.size(); ++i)
+        dText(v, bx + 12, by + 8 + bs * 0.95f + static_cast<float>(i) * lh, bs,
+              fadeColor(0xFF4A3550u, alpha), lines[i]);
+    }
   }
-  const float ibx = ax, iby = py + ph - 72, ibw = aw, ibh = 46;
-  dRect(v, ibx, iby, ibw, ibh, 14, th.input);
-  const size_t fit = static_cast<size_t>(std::max(8.0f, (ibw - 40) / (bs * 0.55f)));
-  if (pending.empty()) {
-    dText(v, ibx + 14, iby + 30, 18, th.hint, "Tap Type to write a message...");
-  } else {
-    std::string shown = pending;
-    if (shown.size() > fit) shown = shown.substr(shown.size() - fit);
-    if (std::fmod(t, 1.0) < 0.5) shown += "|";
-    dText(v, ibx + 14, iby + 30, 18, th.inputText, shown);
+
+  if (g_barOpen.load()) {
+    std::string pending;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      pending = g_pendingMessage;
+    }
+    dRect(v, L.bar.x - 2, L.bar.y - 2, L.bar.w + 4, L.bar.h + 4, 20, th.accent);
+    dRect(v, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 18, th.input);
+    const size_t fit = static_cast<size_t>(std::max(8.0f, (L.barSend.x - L.bar.x - 30) / 10.0f));
+    if (pending.empty()) {
+      dText(v, L.bar.x + 16, L.bar.y + 36, 20, th.hint, "Type your message...");
+    } else {
+      std::string shown = tailFit(pending, fit);
+      if (std::fmod(t, 1.0) < 0.5) shown += "|";
+      dText(v, L.bar.x + 16, L.bar.y + 36, 20, th.inputText, shown);
+    }
+    drawButton(v, L.barSend, th.accent, 0xFFFFFFFFu, "Send", 19);
+    drawButton(v, L.barClose, th.border, 0xFFFFFFFFu, "X", 19);
   }
-  dText(v, px + pw / 2, py + ph - 10, 14, th.hint,
-        "Buttons: Type = write | Send | Up/Down = history | Chat = close", -2.0f);
 }
 
 void refreshHud() {
@@ -1232,7 +1383,7 @@ void refreshHud() {
 
     const size_t maxRows = static_cast<size_t>(s.maxLines);
     if (rows.size() > maxRows) rows.erase(rows.begin(), rows.end() - static_cast<long>(maxRows));
-    if (rows.empty()) rows.push_back({0xFFCCCCCCu, "AI Chat ready - tap the Chat button for the chat screen."});
+    if (rows.empty()) rows.push_back({0xFFCCCCCCu, "AI Chat ready."});
 
     const float panelH = pad * 2 + lineH * static_cast<float>(rows.size());
     const float x = (surface.width - panelW) * static_cast<float>(s.posX) / 100.0f;
@@ -1243,11 +1394,7 @@ void refreshHud() {
       dText(cmds, x + pad, y + pad + size + lineH * static_cast<float>(i), size, rows[i].color, rows[i].text);
   }
 
-  if (s.companion) {
-    const bool girl = s.character != 0;
-    drawFriend(cmds, s, surface.width - 80.0f, surface.height * (girl ? 0.45f : 0.62f),
-               girl ? 0.6f : 0.7f, t, currentEmotion(t), t < g_talkUntil.load());
-  }
+  drawCompact(cmds, s, display, status, surface.width, surface.height, t);
   pl::modmenu::submitDrawCommands(kModuleId, cmds);
 }
 
@@ -1519,20 +1666,30 @@ void askAi(const std::string &userText) {
   if (s.provider == 1) defaultModel = kDefaultOpenAiModel;
   else if (s.provider == 2) defaultModel = kDefaultGroqModel;
   else if (s.provider == 3) defaultModel = kDefaultGeminiModel;
-  const std::string model = !trim(s.model).empty() ? trim(s.model) : defaultModel;
+  std::string model = trim(s.model);
+  // A model name from another provider (e.g. "gemini-..." while on Groq) can never work.
+  auto lower = [](std::string v) {
+    for (auto &c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return v;
+  };
+  {
+    const std::string m = lower(model);
+    const bool foreign = (s.provider != 3 && m.rfind("gemini", 0) == 0) ||
+                         (s.provider != 0 && m.rfind("claude", 0) == 0) ||
+                         (s.provider == 2 && m.rfind("gpt-", 0) == 0);
+    if (model.empty() || foreign) model = defaultModel;
+  }
 
   std::string url;
   std::vector<std::pair<std::string, std::string>> headers;
-  std::string body;
   const std::string key = trim(s.apiKey);
+  const std::string system = s.persona + emotionRule(s.character, charNameOf(s));
 
   if (claude) {
     url = "https://api.anthropic.com/v1/messages";
     headers = {{"content-type", "application/json"},
                {"x-api-key", key},
                {"anthropic-version", "2023-06-01"}};
-    body = "{\"model\":\"" + jsonEscape(model) + "\",\"max_tokens\":400,\"system\":\"" +
-           jsonEscape(s.persona + emotionRule(s.character, charNameOf(s))) + "\",\"messages\":[";
   } else {
     // ChatGPT, Groq and Gemini all speak the OpenAI chat format.
     url = "https://api.openai.com/v1/chat/completions";
@@ -1541,19 +1698,50 @@ void askAi(const std::string &userText) {
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
     headers = {{"content-type", "application/json"},
                {"Authorization", "Bearer " + key}};
-    body = "{\"model\":\"" + jsonEscape(model) +
-           "\",\"messages\":[{\"role\":\"system\",\"content\":\"" +
-           jsonEscape(s.persona + emotionRule(s.character, charNameOf(s))) + "\"}";
   }
-  for (size_t i = 0; i < convo.size(); ++i) {
-    if (claude && i > 0) body += ",";
-    if (!claude) body += ",";
-    body += "{\"role\":\"" + convo[i].first + "\",\"content\":\"" +
-            jsonEscape(convo[i].second) + "\"}";
-  }
-  body += "]}";
 
-  const HttpResult res = httpPost(url, headers, body);
+  auto buildBody = [&](const std::string &m) {
+    std::string body;
+    if (claude) {
+      body = "{\"model\":\"" + jsonEscape(m) + "\",\"max_tokens\":400,\"system\":\"" +
+             jsonEscape(system) + "\",\"messages\":[";
+    } else {
+      body = "{\"model\":\"" + jsonEscape(m) + "\"";
+      if (s.provider == 2 && m.rfind("openai/gpt-oss", 0) == 0)
+        body += ",\"reasoning_effort\":\"low\",\"max_completion_tokens\":600";
+      body += ",\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"}";
+    }
+    for (size_t i = 0; i < convo.size(); ++i) {
+      if (claude && i > 0) body += ",";
+      if (!claude) body += ",";
+      body += "{\"role\":\"" + convo[i].first + "\",\"content\":\"" +
+              jsonEscape(convo[i].second) + "\"}";
+    }
+    body += "]}";
+    return body;
+  };
+
+  // Groq retires models often: if the model is gone, quietly try the current ones.
+  std::vector<std::string> candidates{model};
+  if (s.provider == 2)
+    for (const char *m : {"openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"})
+      if (model != m) candidates.emplace_back(m);
+
+  HttpResult res;
+  for (size_t ci = 0; ci < candidates.size(); ++ci) {
+    model = candidates[ci];
+    res = httpPost(url, headers, buildBody(model));
+    const bool modelGone = s.provider == 2 && (res.status == 404 || res.status == 400) &&
+                           lower(res.body).find("model") != std::string::npos;
+    if (!modelGone) break;
+  }
+  if (res.status >= 200 && res.status < 300 && s.provider == 2 && model != trim(s.model)) {
+    { // remember the model that works
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_settings.model = model;
+    }
+    saveSettings();
+  }
 
   std::string reply;
   std::string error;
@@ -1579,6 +1767,7 @@ void askAi(const std::string &userText) {
   if (!error.empty()) {
     g_emotion = EmoSad;
     g_emotionUntil = nowSec() + 8.0;
+    g_bubbleUntil = nowSec() + 12.0;
   }
   if (error.empty()) {
     emo = parseEmotion(reply);
@@ -1587,6 +1776,7 @@ void askAi(const std::string &userText) {
     g_emotion = emo;
     g_emotionUntil = t + 10.0;
     g_talkUntil = t + std::min(8.0, 1.0 + static_cast<double>(reply.size()) * 0.06);
+    g_bubbleUntil = t + std::clamp(6.0 + static_cast<double>(reply.size()) * 0.06, 6.0, 24.0);
   }
 
   {
@@ -1617,7 +1807,7 @@ void askAi(const std::string &userText) {
   LOGI("request done (status %d)", res.status);
 }
 
-void startSend() {
+void startSend(bool fromMenu = true) {
   if (g_busy.exchange(true)) return; // already waiting for a reply
 
   std::string text;
@@ -1647,7 +1837,7 @@ void startSend() {
   setStatus("AI is thinking...");
 
   std::lock_guard<std::mutex> lock(g_mutex);
-  if (s.closeMenu) {
+  if (s.closeMenu && fromMenu) {
     g_workers.emplace_back([]() {
       std::this_thread::sleep_for(std::chrono::milliseconds(450));
       if (!g_shuttingDown.load()) pl::modmenu::requestCloseMenu();
@@ -1675,12 +1865,235 @@ void clearChat() {
 }
 
 // ---------------------------------------------------------------------------
+// On-screen typing: taps, keyboard and text go straight to the chat bar
+// ---------------------------------------------------------------------------
+
+void appendPending(const std::string &text) {
+  std::string clean;
+  for (unsigned char c : text)
+    if (c >= 32 || c == '\t') clean.push_back(static_cast<char>(c));
+  if (clean.empty()) return;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_pendingMessage.size() + clean.size() > 600) return;
+  g_pendingMessage += clean;
+}
+
+void backspacePending() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_pendingMessage.empty()) return;
+  size_t n = g_pendingMessage.size() - 1;
+  while (n > 0 && (static_cast<unsigned char>(g_pendingMessage[n]) & 0xC0) == 0x80) --n;
+  g_pendingMessage.erase(n);
+}
+
+void uiStartTyping() {
+  g_typing = true;
+  pl::input::showKeyboard();
+}
+
+void uiStopTyping() {
+  if (g_typing.exchange(false)) pl::input::hideKeyboard();
+}
+
+void uiOpenBar() {
+  g_screenOpen = false;
+  g_barOpen = true;
+  uiStartTyping();
+}
+
+void uiCloseBar() {
+  g_barOpen = false;
+  uiStopTyping();
+}
+
+void uiSend() {
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (trim(g_pendingMessage).empty()) return; // nothing to send: keep typing
+  }
+  startSend(false);
+  g_bubbleUntil = nowSec() + 30.0;
+  uiStopTyping();
+  g_barOpen = false;
+}
+
+struct TouchTrack {
+  bool active = false;
+  int pointer = -1;
+  float sx = 0, sy = 0, ly = 0;
+  bool moved = false;
+  int target = 0; // 1 area drag, 2 close, 3 send, 4 input, 5 friend/chat pill, 6 history pill, 7 bar close, 8 block
+};
+TouchTrack g_touch;
+
+bool onTouch(const pl::input::TouchEvent &e) {
+  if (g_shuttingDown.load() || !g_enabled.load()) return false;
+  const int act = e.action;
+  const bool isDown = act == 0 || act == 5;
+  const bool isUp = act == 1 || act == 6;
+  const bool isMove = act == 2;
+  const bool isCancel = act == 3;
+
+  if (g_touch.active) {
+    if (e.pointerId != g_touch.pointer) return false;
+    if (isMove) {
+      if (std::fabs(e.y - g_touch.sy) > 14.0f || std::fabs(e.x - g_touch.sx) > 14.0f) g_touch.moved = true;
+      if (g_touch.target == 1 && g_touch.moved) {
+        g_scroll = g_scroll.load() + static_cast<int>(e.y - g_touch.ly);
+        if (g_scroll.load() < 0) g_scroll = 0;
+      }
+      g_touch.ly = e.y;
+      return true;
+    }
+    if (isCancel) {
+      g_touch.active = false;
+      return true;
+    }
+    if (isUp) {
+      const int target = g_touch.target;
+      const bool moved = g_touch.moved;
+      g_touch.active = false;
+      if (!moved) {
+        switch (target) {
+        case 2: // close full screen
+          g_screenOpen = false;
+          uiStopTyping();
+          break;
+        case 3:
+          uiSend();
+          break;
+        case 4:
+          uiStartTyping();
+          break;
+        case 5:
+          if (g_barOpen.load()) uiCloseBar();
+          else uiOpenBar();
+          break;
+        case 6:
+          g_barOpen = false;
+          uiStopTyping();
+          g_scroll = 0;
+          g_screenOpen = true;
+          break;
+        case 7:
+          uiCloseBar();
+          break;
+        case 8: // tapped elsewhere on the big screen: just put the keyboard away
+          uiStopTyping();
+          break;
+        default:
+          break;
+        }
+      }
+      return true;
+    }
+    return true;
+  }
+
+  if (!isDown) return false;
+
+  Settings s;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    s = g_settings;
+  }
+  pl::modmenu::HudSurfaceSize sz = pl::modmenu::getHudSurfaceSize();
+  const float W = sz.width < 200.0f ? 1280.0f : sz.width;
+  const float H = sz.height < 200.0f ? 720.0f : sz.height;
+
+  int target = 0;
+  if (g_screenOpen.load()) {
+    const ScreenLayout L = screenLayout(W, H);
+    if (!L.panel.has(e.x, e.y)) return false;
+    if (L.close.has(e.x, e.y)) target = 2;
+    else if (L.send.has(e.x, e.y)) target = 3;
+    else if (L.input.has(e.x, e.y)) target = 4;
+    else if (L.area.has(e.x, e.y)) target = 1;
+    else target = 8;
+  } else {
+    const CompactLayout L = compactLayout(s, W, H);
+    if (g_barOpen.load() && L.barClose.has(e.x, e.y)) target = 7;
+    else if (g_barOpen.load() && L.barSend.has(e.x, e.y)) target = 3;
+    else if (g_barOpen.load() && L.bar.has(e.x, e.y)) target = 4;
+    else if (s.companion && L.pillHist.has(e.x, e.y)) target = 6;
+    else if (s.companion && (L.pillChat.has(e.x, e.y) || L.friendHit.has(e.x, e.y))) target = 5;
+  }
+  if (target == 0) return false;
+
+  g_touch.active = true;
+  g_touch.pointer = e.pointerId;
+  g_touch.sx = e.x;
+  g_touch.sy = e.y;
+  g_touch.ly = e.y;
+  g_touch.moved = false;
+  g_touch.target = target;
+  return true;
+}
+
+bool onText(const pl::input::TextInputEvent &e) {
+  if (g_shuttingDown.load() || !g_typing.load() || !g_enabled.load()) return false;
+  std::string text;
+  bool send = false;
+  for (char c : e.text) {
+    if (c == '\n' || c == '\r') send = true;
+    else text.push_back(c);
+  }
+  appendPending(text);
+  if (send) uiSend();
+  return true;
+}
+
+bool onKey(const pl::input::KeyEvent &e) {
+  if (g_shuttingDown.load() || !g_typing.load() || !g_enabled.load()) return false;
+  if (e.keyCode == 67) { // backspace
+    if (e.isKeyDown) backspacePending();
+    return true;
+  }
+  if (e.keyCode == 66 || e.keyCode == 160) { // enter
+    if (e.isKeyDown) uiSend();
+    return true;
+  }
+  if (e.keyCode == 4) { // back: put the keyboard away
+    if (e.isKeyDown) uiStopTyping();
+    return true;
+  }
+  if (e.keyCode == 0 && e.unicodeChar >= 32) {
+    if (e.isKeyDown) {
+      std::string u;
+      const unsigned int c = e.unicodeChar;
+      if (c < 0x80) u.push_back(static_cast<char>(c));
+      else if (c < 0x800) {
+        u.push_back(static_cast<char>(0xC0 | (c >> 6)));
+        u.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+      } else if (c < 0x10000) {
+        u.push_back(static_cast<char>(0xE0 | (c >> 12)));
+        u.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+        u.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+      } else {
+        u.push_back(static_cast<char>(0xF0 | (c >> 18)));
+        u.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3F)));
+        u.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+        u.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+      }
+      appendPending(u);
+    }
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
 // Menu callbacks
 // ---------------------------------------------------------------------------
 
 void onToggle(std::string_view moduleId, bool enabled) {
   if (moduleId != kModuleId) return;
   g_enabled = enabled;
+  if (!enabled) {
+    g_barOpen = false;
+    g_screenOpen = false;
+    uiStopTyping();
+  }
   refreshHud();
 }
 
@@ -1700,7 +2113,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "posX") g_settings.posX = std::clamp(toInt(value, 0), 0, 100);
     else if (key == "posY") g_settings.posY = std::clamp(toInt(value, 65), 0, 100);
     else if (key == "maxLines") g_settings.maxLines = std::clamp(toInt(value, 8), 3, 20);
-    else if (key == "showHud") g_settings.showHud = toBool(value, true);
+    else if (key == "logPanel") g_settings.showHud = toBool(value, false);
     else if (key == "speak") g_settings.speak = toBool(value, false);
     else if (key == "companion") g_settings.companion = toBool(value, true);
     else if (key == "voicePitch") g_settings.voicePitch = std::clamp(toInt(value, 100), 50, 200);
@@ -1715,6 +2128,9 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "accessory") g_settings.accessory = std::clamp(toInt(value, 0), 0, 5);
     else if (key == "pet") g_settings.pet = std::clamp(toInt(value, 1), 0, 3);
     else if (key == "theme") g_settings.theme = std::clamp(toInt(value, 0), 0, 4);
+    else if (key == "friendX") g_settings.friendX = std::clamp(toInt(value, 88), 0, 100);
+    else if (key == "friendY") g_settings.friendY = std::clamp(toInt(value, 40), 0, 100);
+    else if (key == "friendSize") g_settings.friendSize = std::clamp(toInt(value, 100), 50, 200);
     else if (key == "message") {
       g_pendingMessage = std::string(value);
       persist = false;
@@ -1788,7 +2204,7 @@ public:
                     s.apiKey, "", "", "editKey")
             .config("model", "Model (blank = default)", ConfigType::Text, s.model)
             .config("persona", "AI personality", ConfigType::Text, s.persona)
-            .config("showHud", "Show chat on screen", ConfigType::Toggle,
+            .config("logPanel", "Also show old chat log panel", ConfigType::Toggle,
                     s.showHud ? "true" : "false")
             .config("speak", "Voice: read replies out loud", ConfigType::Toggle,
                     s.speak ? "true" : "false")
@@ -1824,22 +2240,15 @@ public:
           })
           .registerButton();
     };
-    makeBtn("ai_chat.btn_open", "AI Chat: open/close chat screen", "Chat", []() {
-      g_screenOpen = !g_screenOpen.load();
-      g_scroll = 0;
-      refreshHud();
+    makeBtn("ai_chat.btn_open", "AI Chat: open typing bar", "Chat", []() {
+      if (g_barOpen.load()) uiCloseBar();
+      else uiOpenBar();
     });
-    makeBtn("ai_chat.btn_type", "AI Chat: type a message", "Type",
-            []() { pl::modmenu::requestOpenMenu(); });
-    makeBtn("ai_chat.btn_send", "AI Chat: send message", "Send", []() { startSend(); });
-    makeBtn("ai_chat.btn_up", "AI Chat: older messages", "Up", []() {
-      g_scroll = g_scroll.load() + 90;
-      refreshHud();
-    });
-    makeBtn("ai_chat.btn_down", "AI Chat: newer messages", "Down", []() {
-      g_scroll = std::max(0, g_scroll.load() - 90);
-      refreshHud();
-    });
+
+    // Taps on her, the keyboard and typed text all land on the on-screen chat bar.
+    pl::input::registerTouchCallback(onTouch);
+    pl::input::registerKeyCallback(onKey);
+    pl::input::registerTextInputCallback(onText);
 
     // Animation ticker for the ghost.
     g_ticker = std::thread([]() {
@@ -1851,7 +2260,7 @@ public:
             std::lock_guard<std::mutex> lock(g_mutex);
             anim = g_settings.companion;
           }
-          if (anim || g_screenOpen.load()) refreshHud();
+          if (anim || g_screenOpen.load() || g_barOpen.load()) refreshHud();
         }
       }
     });
@@ -1882,6 +2291,12 @@ public:
                     "Bow,Flower,Cat ears,Star clip,Straw hat,None")
             .config("pet", "Pet", ConfigType::Radio, std::to_string(s.pet),
                     "None,Chick,Bunny,Kitty")
+            .config("friendX", "Friend position: left-right (%)", ConfigType::SliderInt,
+                    std::to_string(s.friendX), "0", "100")
+            .config("friendY", "Friend position: up-down (%)", ConfigType::SliderInt,
+                    std::to_string(s.friendY), "0", "100")
+            .config("friendSize", "Friend size (%)", ConfigType::SliderInt,
+                    std::to_string(s.friendSize), "50", "200")
             .config("theme", "Chat colour theme", ConfigType::Radio,
                     std::to_string(s.theme),
                     "Pastel pink,Lavender,Mint,Sky,Midnight")
@@ -1904,9 +2319,8 @@ public:
     g_shuttingDown = true;
     g_enabled = false;
     if (g_ticker.joinable()) g_ticker.join();
-    for (const char *id : {"ai_chat.btn_open", "ai_chat.btn_type", "ai_chat.btn_send",
-                           "ai_chat.btn_up", "ai_chat.btn_down"})
-      pl::modmenu::unregisterButton(id);
+    uiStopTyping();
+    pl::modmenu::unregisterButton("ai_chat.btn_open");
     std::vector<std::thread> workers;
     {
       std::lock_guard<std::mutex> lock(g_mutex);
