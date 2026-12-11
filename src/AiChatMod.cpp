@@ -26,7 +26,8 @@
 namespace {
 
 constexpr const char *kTag = "LeviAiChat";
-constexpr const char *kModuleId = "ai_chat.module";
+constexpr const char *kModuleId = "ai_chat.module";        // chat screen
+constexpr const char *kSettingsId = "ai_chat.settings";    // settings screen (API key etc.)
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, kTag, __VA_ARGS__)
@@ -71,7 +72,7 @@ std::vector<std::thread> g_workers;
 const char *kDefaultClaudeModel = "claude-haiku-5-5";
 const char *kDefaultOpenAiModel = "gpt-4o-mini";
 const char *kDefaultGroqModel = "llama-3.3-70b-versatile";
-const char *kDefaultGeminiModel = "gemini-flash-latest";
+const char *kDefaultGeminiModel = "gemini-3.6-flash";
 
 // ---------------------------------------------------------------------------
 // Tiny helpers: JSON escape / extract, settings file
@@ -714,7 +715,7 @@ void onToggle(std::string_view moduleId, bool enabled) {
 
 void onConfigChanged(std::string_view moduleId, std::string_view key,
                      std::string_view value) {
-  if (moduleId != kModuleId) return;
+  if (moduleId != kModuleId && moduleId != kSettingsId) return;
 
   bool persist = true;
   {
@@ -772,19 +773,36 @@ public:
     }
 
     using pl::modmenu::ConfigType;
-    const bool ok =
+
+    // Screen 1: chat only. Nothing sensitive is shown here, so it is safe to record.
+    const bool chatOk =
         pl::modmenu::ModuleBuilder(kModuleId, "AI Chat")
-            .description("Chat with Claude, ChatGPT, Groq or Gemini inside the game.")
+            .description("Chat screen. Switch ON to show the chat on screen. "
+                         "API key and options are in 'AI Chat Settings'.")
             .defaultEnabled(false)
             .onToggle(onToggle)
-            .config("provider", "AI provider", ConfigType::Radio,
-                    std::to_string(s.provider),
-                    "Claude,ChatGPT,Groq (free),Gemini (free)")
-            .config("apiKey", "API key (stays on this phone)", ConfigType::Text,
-                    s.apiKey)
             .config("message", "Your message", ConfigType::Text, "")
             .config("send", "Send", ConfigType::Button, "true")
             .config("clear", "Clear chat", ConfigType::Button, "true")
+            .onConfigChanged(onConfigChanged)
+            .registerModule();
+
+    // Screen 2: settings. The API key box stays hidden until you switch on
+    // "Show API key box".
+    const bool settingsOk =
+        pl::modmenu::ModuleBuilder(kSettingsId, "AI Chat Settings")
+            .description("Provider, API key and look of the chat. "
+                         "The switch on this card does nothing.")
+            .defaultEnabled(false)
+            .hideInHudEditor(true)
+            .config("provider", "AI provider", ConfigType::Radio,
+                    std::to_string(s.provider),
+                    "Claude,ChatGPT,Groq (free),Gemini (free)")
+            .config("editKey", "Show API key box", ConfigType::Toggle, "false")
+            .config("apiKey", "API key (stays on this phone)", ConfigType::Text,
+                    s.apiKey, "", "", "editKey")
+            .config("model", "Model (blank = default)", ConfigType::Text, s.model)
+            .config("persona", "AI personality", ConfigType::Text, s.persona)
             .config("showHud", "Show chat on screen", ConfigType::Toggle,
                     s.showHud ? "true" : "false")
             .config("textSize", "Text size", ConfigType::SliderInt,
@@ -795,10 +813,9 @@ public:
                     std::to_string(s.posX), "0", "100")
             .config("posY", "Position up-down", ConfigType::SliderInt,
                     std::to_string(s.posY), "0", "100")
-            .config("model", "Model (blank = default)", ConfigType::Text, s.model)
-            .config("persona", "AI personality", ConfigType::Text, s.persona)
             .onConfigChanged(onConfigChanged)
             .registerModule();
+    const bool ok = chatOk && settingsOk;
     LOGI("load: module registered = %d", ok ? 1 : 0);
     return ok;
   }
@@ -823,6 +840,7 @@ public:
       if (t.joinable()) t.join();
     pl::modmenu::submitDrawCommands(kModuleId, {});
     pl::modmenu::unregisterModule(kModuleId);
+    pl::modmenu::unregisterModule(kSettingsId);
     return true;
   }
 };
