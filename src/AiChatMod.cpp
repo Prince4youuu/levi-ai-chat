@@ -17,6 +17,8 @@
 #include <string>
 #include <string_view>
 #include <chrono>
+#include <cmath>
+#include <functional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -51,6 +53,9 @@ struct Settings {
   int maxLines = 8;
   bool showHud = true;
   bool speak = false; // read replies out loud (phone's built-in voice)
+  bool companion = true; // show the ghost friend
+  int voicePitch = 100;  // percent
+  int voiceRate = 100;   // percent
 };
 
 struct ChatLine {
@@ -70,6 +75,7 @@ std::atomic<bool> g_shuttingDown{false};
 JavaVM *g_vm = nullptr;
 std::string g_settingsPath;
 std::vector<std::thread> g_workers;
+std::thread g_ticker;
 
 const char *kDefaultClaudeModel = "claude-haiku-5-5";
 const char *kDefaultOpenAiModel = "gpt-4o-mini";
@@ -261,6 +267,9 @@ void saveSettings() {
   f << "maxLines=" << s.maxLines << "\n";
   f << "showHud=" << (s.showHud ? "true" : "false") << "\n";
   f << "speak=" << (s.speak ? "true" : "false") << "\n";
+  f << "companion=" << (s.companion ? "true" : "false") << "\n";
+  f << "voicePitch=" << s.voicePitch << "\n";
+  f << "voiceRate=" << s.voiceRate << "\n";
 }
 
 void loadSettings() {
@@ -284,6 +293,9 @@ void loadSettings() {
     else if (k == "maxLines") s.maxLines = std::clamp(toInt(v, 8), 3, 20);
     else if (k == "showHud") s.showHud = toBool(v, true);
     else if (k == "speak") s.speak = toBool(v, false);
+    else if (k == "companion") s.companion = toBool(v, true);
+    else if (k == "voicePitch") s.voicePitch = std::clamp(toInt(v, 100), 50, 200);
+    else if (k == "voiceRate") s.voiceRate = std::clamp(toInt(v, 100), 50, 200);
   }
   std::lock_guard<std::mutex> lock(g_mutex);
   g_settings = s;
@@ -486,6 +498,338 @@ std::vector<std::string> wrapText(const std::string &text, size_t maxChars) {
   return lines;
 }
 
+// ---------------------------------------------------------------------------
+// The ghost friend + full chat screen (all drawn with simple shapes)
+// ---------------------------------------------------------------------------
+
+using DrawCmd = pl::modmenu::DrawCommand;
+using DrawType = pl::modmenu::DrawCommandType;
+using CmdList = std::vector<DrawCmd>;
+
+enum Emotion { EmoIdle = 0, EmoHappy, EmoSad, EmoSurprised, EmoAngry, EmoLove,
+               EmoScared, EmoLaugh, EmoShy, EmoThinking };
+
+std::atomic<bool> g_screenOpen{false};
+std::atomic<int> g_scroll{0};
+std::atomic<int> g_emotion{EmoIdle};
+std::atomic<double> g_emotionUntil{0.0};
+std::atomic<double> g_talkUntil{0.0};
+
+double nowSec() {
+  using namespace std::chrono;
+  static const auto start = steady_clock::now();
+  return duration<double>(steady_clock::now() - start).count();
+}
+
+void dCircle(CmdList &v, float x, float y, float r, uint32_t col) {
+  DrawCmd c;
+  c.type = DrawType::CircleFilled;
+  c.x = x; c.y = y; c.size = r; c.color = col;
+  v.push_back(std::move(c));
+}
+void dRect(CmdList &v, float x, float y, float w, float h, float rad, uint32_t col) {
+  DrawCmd c;
+  c.type = DrawType::RectFilled;
+  c.x = x; c.y = y; c.w = w; c.h = h; c.x3 = rad; c.color = col;
+  v.push_back(std::move(c));
+}
+void dLine(CmdList &v, float x1, float y1, float x2, float y2, float width, uint32_t col) {
+  DrawCmd c;
+  c.type = DrawType::Line;
+  c.x = x1; c.y = y1; c.w = x2 - x1; c.h = y2 - y1; c.size = width; c.color = col;
+  v.push_back(std::move(c));
+}
+void dTri(CmdList &v, float x1, float y1, float x2, float y2, float x3, float y3, uint32_t col) {
+  DrawCmd c;
+  c.type = DrawType::TriangleFilled;
+  c.x = x1; c.y = y1; c.w = x2; c.h = y2; c.x3 = x3; c.y3 = y3; c.color = col;
+  v.push_back(std::move(c));
+}
+// align: 0 = left, -1 = right, -2 = centre
+void dText(CmdList &v, float x, float y, float size, uint32_t col, const std::string &t,
+           float align = 0.0f) {
+  DrawCmd c;
+  c.type = DrawType::Text;
+  c.x = x; c.y = y; c.size = size; c.color = col; c.text = t; c.w = align;
+  v.push_back(std::move(c));
+}
+void dHeart(CmdList &v, float x, float y, float S, uint32_t col) {
+  dCircle(v, x - S * 0.5f, y - S * 0.3f, S * 0.55f, col);
+  dCircle(v, x + S * 0.5f, y - S * 0.3f, S * 0.55f, col);
+  dTri(v, x - S * 1.02f, y - S * 0.05f, x + S * 1.02f, y - S * 0.05f, x, y + S * 1.1f, col);
+}
+void dSparkle(CmdList &v, float x, float y, float r, uint32_t col) {
+  dLine(v, x - r, y, x + r, y, r * 0.35f, col);
+  dLine(v, x, y - r, x, y + r, r * 0.35f, col);
+}
+
+const char *emotionName(int e) {
+  switch (e) {
+  case EmoHappy: return "happy";
+  case EmoSad: return "sad";
+  case EmoSurprised: return "surprised";
+  case EmoAngry: return "grumpy";
+  case EmoLove: return "in love";
+  case EmoScared: return "scared";
+  case EmoLaugh: return "laughing";
+  case EmoShy: return "shy";
+  case EmoThinking: return "thinking...";
+  default: return "chilling";
+  }
+}
+
+int currentEmotion(double t) {
+  if (g_busy.load()) return EmoThinking;
+  if (t < g_emotionUntil.load()) return g_emotion.load();
+  return EmoIdle;
+}
+
+void drawGhost(CmdList &v, float cx, float cy, float k, double t, int emo, bool talking) {
+  const uint32_t kDark = 0xFF2B2B45u;
+  const uint32_t kMouth = 0xFF8A2D4Fu;
+  const float ft = static_cast<float>(t);
+  cy += std::sin(ft * 2.2f) * 6.0f * k; // floating
+
+  dCircle(v, cx, cy + 10 * k, 66 * k, 0x22A8E6FFu); // soft glow
+  dCircle(v, cx, cy + 10 * k, 54 * k, 0x30A8E6FFu);
+
+  // pigtails
+  const float sway = std::sin(ft * 3.0f) * 4.0f * k;
+  dCircle(v, cx - 47 * k, cy + 2 * k + sway, 13 * k, 0xE8BFE3FFu);
+  dCircle(v, cx + 47 * k, cy + 2 * k - sway, 13 * k, 0xE8BFE3FFu);
+
+  // body + wavy hem
+  dRect(v, cx - 40 * k, cy, 80 * k, 52 * k, 6 * k, 0xEEFFFFFFu);
+  for (int i = -1; i <= 1; ++i)
+    dCircle(v, cx + static_cast<float>(i) * 26.7f * k,
+            cy + 52 * k + std::sin(ft * 4.0f + static_cast<float>(i)) * 3.0f * k,
+            14 * k, 0xEEFFFFFFu);
+
+  // arms (wave when excited)
+  const bool excited = emo == EmoHappy || emo == EmoLaugh || emo == EmoLove;
+  const float wave = excited ? std::sin(ft * 9.0f) * 10.0f * k : std::sin(ft * 2.0f) * 3.0f * k;
+  dCircle(v, cx - 50 * k, cy + 32 * k + std::sin(ft * 2.0f) * 3.0f * k, 11 * k, 0xEEFFFFFFu);
+  dCircle(v, cx + 50 * k, (excited ? cy + 8 * k : cy + 30 * k) + wave, 11 * k, 0xEEFFFFFFu);
+
+  // head
+  dCircle(v, cx, cy, 42 * k, 0xF8FFFFFFu);
+
+  // bow
+  dTri(v, cx + 22 * k, cy - 40 * k, cx + 8 * k, cy - 52 * k, cx + 8 * k, cy - 30 * k, 0xFFFF7BB0u);
+  dTri(v, cx + 22 * k, cy - 40 * k, cx + 36 * k, cy - 52 * k, cx + 36 * k, cy - 30 * k, 0xFFFF7BB0u);
+  dCircle(v, cx + 22 * k, cy - 40 * k, 4.5f * k, 0xFFFF4F93u);
+
+  // cheeks
+  uint32_t blush = 0x66FF7A9Au;
+  if (emo == EmoShy || emo == EmoLove) blush = 0xAAFF5C84u;
+  if (emo == EmoAngry) blush = 0x99FF4040u;
+  dCircle(v, cx - 28 * k, cy + 12 * k, 7.5f * k, blush);
+  dCircle(v, cx + 28 * k, cy + 12 * k, 7.5f * k, blush);
+
+  // eyes
+  const bool blink = std::fmod(ft, 3.4f) < 0.14f;
+  for (int side = -1; side <= 1; side += 2) {
+    const float sd = static_cast<float>(side);
+    const float ex = cx + sd * 16 * k;
+    const float ey = cy - 4 * k;
+    switch (emo) {
+    case EmoHappy:
+    case EmoLaugh:
+      dLine(v, ex - 7 * k, ey + 3 * k, ex, ey - 4 * k, 2.6f * k, kDark);
+      dLine(v, ex, ey - 4 * k, ex + 7 * k, ey + 3 * k, 2.6f * k, kDark);
+      break;
+    case EmoLove: {
+      const float S = 8.0f * k * (1.0f + 0.12f * std::sin(ft * 8.0f));
+      dHeart(v, ex, ey, S, 0xFFFF4F93u);
+      break;
+    }
+    case EmoSurprised:
+      dCircle(v, ex, ey, 8.5f * k, kDark);
+      dCircle(v, ex + 2.5f * k, ey - 3 * k, 3 * k, 0xFFFFFFFFu);
+      dLine(v, ex - 6 * k, ey - 15 * k, ex + 6 * k, ey - 15 * k, 2.2f * k, kDark);
+      break;
+    case EmoScared:
+      dCircle(v, ex, ey, 9 * k, kDark);
+      dCircle(v, ex, ey, 6.5f * k, 0xFFFFFFFFu);
+      dCircle(v, ex + std::sin(ft * 20.0f) * 1.8f * k, ey, 2.8f * k, kDark);
+      break;
+    case EmoShy:
+      dCircle(v, ex, ey + 2 * k, 5.5f * k, kDark);
+      dCircle(v, ex + 1.6f * k, ey, 1.8f * k, 0xFFFFFFFFu);
+      break;
+    default:
+      if (blink) {
+        dLine(v, ex - 6.5f * k, ey, ex + 6.5f * k, ey, 2.6f * k, kDark);
+      } else {
+        const float lx = emo == EmoThinking ? 2.5f * k : 0.0f;
+        const float ly = emo == EmoThinking ? -2.5f * k : 0.0f;
+        dCircle(v, ex + lx, ey + ly, 6.8f * k, kDark);
+        dCircle(v, ex + lx + 2.2f * k, ey + ly - 2.6f * k, 2.3f * k, 0xFFFFFFFFu);
+        dCircle(v, ex + lx - 2 * k, ey + ly + 2.5f * k, 1.2f * k, 0xAAFFFFFFu);
+      }
+      break;
+    }
+    if (emo == EmoSad) {
+      dLine(v, ex - sd * 7 * k, ey - 9 * k, ex + sd * 6 * k, ey - 14 * k, 2.2f * k, kDark);
+      if (side == -1)
+        dCircle(v, ex - 2 * k, ey + 11 * k + std::fmod(ft * 14.0f, 14.0f) * k, 3.2f * k, 0xCC6EC8FFu);
+    }
+    if (emo == EmoAngry)
+      dLine(v, ex - sd * 7 * k, ey - 14 * k, ex + sd * 6 * k, ey - 8 * k, 2.6f * k, kDark);
+  }
+
+  // mouth
+  const float mx = cx, my = cy + 16 * k;
+  if (talking) {
+    const float open = std::sin(ft * 18.0f) * 0.5f + 0.5f;
+    dCircle(v, mx, my + 3 * k, (3.0f + 4.0f * open) * k, kMouth);
+  } else {
+    switch (emo) {
+    case EmoSad:
+      dLine(v, mx - 6 * k, my + 5 * k, mx, my, 2.2f * k, kMouth);
+      dLine(v, mx, my, mx + 6 * k, my + 5 * k, 2.2f * k, kMouth);
+      break;
+    case EmoSurprised:
+      dCircle(v, mx, my + 3 * k, 4.2f * k, kMouth);
+      break;
+    case EmoAngry:
+      dLine(v, mx - 6 * k, my + 4 * k, mx + 6 * k, my + 2 * k, 2.4f * k, kMouth);
+      break;
+    case EmoLaugh:
+      dRect(v, mx - 10 * k, my - 1 * k, 20 * k, 11 * k, 5.5f * k, kMouth);
+      dCircle(v, mx, my + 8 * k, 4 * k, 0xFFFF7B8Fu);
+      break;
+    case EmoScared:
+      dLine(v, mx - 8 * k, my + 3 * k, mx - 4 * k, my, 2.0f * k, kMouth);
+      dLine(v, mx - 4 * k, my, mx, my + 3 * k, 2.0f * k, kMouth);
+      dLine(v, mx, my + 3 * k, mx + 4 * k, my, 2.0f * k, kMouth);
+      dLine(v, mx + 4 * k, my, mx + 8 * k, my + 3 * k, 2.0f * k, kMouth);
+      break;
+    case EmoThinking:
+      dLine(v, mx - 4 * k, my + 3 * k, mx + 5 * k, my + 3 * k, 2.2f * k, kMouth);
+      break;
+    default:
+      dLine(v, mx - 7 * k, my, mx - 3 * k, my + 3.5f * k, 2.2f * k, kMouth);
+      dLine(v, mx - 3 * k, my + 3.5f * k, mx + 3 * k, my + 3.5f * k, 2.2f * k, kMouth);
+      dLine(v, mx + 3 * k, my + 3.5f * k, mx + 7 * k, my, 2.2f * k, kMouth);
+      break;
+    }
+  }
+
+  // little extras
+  if (emo == EmoLove) {
+    const float r = std::fmod(ft * 28.0f, 60.0f);
+    dHeart(v, cx + 50 * k + std::sin(ft * 3.0f) * 6 * k, cy - 30 * k - r * k, 7 * k, 0xCCFF4F93u);
+    const float r2 = std::fmod(ft * 28.0f + 30.0f, 60.0f);
+    dHeart(v, cx - 52 * k + std::sin(ft * 3.0f + 2.0f) * 6 * k, cy - 30 * k - r2 * k, 5 * k, 0xAAFF86B6u);
+  }
+  if (emo == EmoHappy || emo == EmoLaugh) {
+    const float a = 0.6f + 0.4f * std::sin(ft * 6.0f);
+    dSparkle(v, cx - 58 * k, cy - 34 * k, 8 * k * a, 0xFFFFE680u);
+    dSparkle(v, cx + 60 * k, cy - 50 * k, 6 * k * (1.2f - a * 0.4f), 0xFFFFE680u);
+  }
+  if (emo == EmoScared) dCircle(v, cx + 38 * k, cy - 22 * k + std::fmod(ft * 10.0f, 8.0f) * k, 3.8f * k, 0xCC6EC8FFu);
+  if (emo == EmoSurprised) dText(v, cx + 52 * k, cy - 40 * k, 30 * k, 0xFFFFE680u, "!");
+  if (emo == EmoThinking) {
+    for (int i = 0; i < 3; ++i) {
+      const float ph = std::fmod(ft * 2.0f + static_cast<float>(i) * 0.33f, 1.0f);
+      dCircle(v, cx + (48 + 10 * static_cast<float>(i)) * k, cy - (30 + 8 * static_cast<float>(i)) * k,
+              (2.5f + 2.5f * (ph < 0.5f ? ph : 1.0f - ph) * 2.0f) * k, 0xCCFFFFFFu);
+    }
+  }
+}
+
+void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
+                    const std::string &status, float W, float H, double t) {
+  const float px = W * 0.05f, py = H * 0.05f, pw = W * 0.90f, ph = H * 0.90f;
+  dRect(v, px - 2, py - 2, pw + 4, ph + 4, 20, 0xFF8A7CFFu);
+  dRect(v, px, py, pw, ph, 18, 0xF015172Bu);
+  dRect(v, px, py, pw, 46, 18, 0xFF2B2F5Cu);
+
+  const int emo = currentEmotion(t);
+  dText(v, px + 20, py + 31, 22, 0xFFFFFFFFu, "Boo - your ghost friend");
+  dText(v, px + pw - 20, py + 31, 18, 0xFFBFB8FFu, std::string("mood: ") + emotionName(emo), -1.0f);
+
+  // ghost on the left
+  const float leftW = std::min(pw * 0.30f, 300.0f);
+  const float k = std::clamp(std::min(leftW / 135.0f, (ph - 170.0f) / 210.0f), 0.5f, 2.2f);
+  const float gcx = px + leftW / 2.0f;
+  const float gcy = py + 46 + (ph - 46 - 70) * 0.45f;
+  drawGhost(v, gcx, gcy, k, t, emo, t < g_talkUntil.load());
+  dText(v, gcx, gcy + 100 * k, 17, 0xFFBFB8FFu, emotionName(emo), -2.0f);
+
+  // chat area
+  const float ax = px + leftW + 10, aw = pw - leftW - 30;
+  const float ay = py + 56, ah = ph - 56 - 84;
+  dRect(v, ax, ay, aw, ah, 12, 0x33000000u);
+
+  const float bs = static_cast<float>(std::clamp(s.textSize, 14, 24));
+  const float lineH = bs * 1.35f;
+  const size_t maxChars = static_cast<size_t>(std::max(10.0f, (aw * 0.78f - 24.0f) / (bs * 0.55f)));
+
+  struct Bubble {
+    bool user;
+    std::vector<std::string> lines;
+    float w, h;
+  };
+  std::vector<Bubble> bubbles;
+  auto addBubble = [&](bool user, const std::string &text) {
+    Bubble b;
+    b.user = user;
+    b.lines = wrapText(text, maxChars);
+    size_t longest = 1;
+    for (const auto &l : b.lines) longest = std::max(longest, l.size());
+    b.w = std::min(aw - 20.0f, static_cast<float>(longest) * bs * 0.55f + 24.0f);
+    b.h = static_cast<float>(b.lines.size()) * lineH + 16.0f;
+    bubbles.push_back(std::move(b));
+  };
+  for (const auto &line : display) addBubble(line.fromUser, line.text);
+  if (!status.empty()) addBubble(false, status);
+
+  float total = 8.0f;
+  for (const auto &b : bubbles) total += b.h + 8.0f;
+  const int maxScroll = static_cast<int>(std::max(0.0f, total - ah));
+  int scroll = std::clamp(g_scroll.load(), 0, maxScroll);
+  g_scroll = scroll;
+
+  if (bubbles.empty()) {
+    dText(v, ax + aw / 2, ay + ah / 2, 20, 0xFFBFB8FFu, "Say hi to Boo! Tap Type, write, then Send.", -2.0f);
+  }
+  float cursor = ay + ah - 8.0f + static_cast<float>(scroll);
+  for (size_t i = bubbles.size(); i-- > 0;) {
+    const Bubble &b = bubbles[i];
+    const float top = cursor - b.h;
+    if (top >= ay + 2 && cursor <= ay + ah - 2) {
+      const float bx = b.user ? ax + aw - 10 - b.w : ax + 10;
+      dRect(v, bx, top, b.w, b.h, 12, b.user ? 0xFF6A5BE0u : 0xFF353A72u);
+      for (size_t li = 0; li < b.lines.size(); ++li)
+        dText(v, bx + 12, top + 8 + bs * 0.95f + static_cast<float>(li) * lineH, bs, 0xFFFFFFFFu, b.lines[li]);
+    }
+    cursor = top - 8.0f;
+  }
+  if (scroll > 0) dText(v, ax + aw - 12, ay + 20, 14, 0xFFFFE680u, "older messages (Down = newest)", -1.0f);
+
+  // input bar
+  std::string pending;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    pending = g_pendingMessage;
+  }
+  const float ibx = ax, iby = py + ph - 72, ibw = aw, ibh = 46;
+  dRect(v, ibx, iby, ibw, ibh, 14, 0xFF23264Au);
+  const size_t fit = static_cast<size_t>(std::max(8.0f, (ibw - 40) / (bs * 0.55f)));
+  if (pending.empty()) {
+    dText(v, ibx + 14, iby + 30, 18, 0xFF8F93C9u, "Tap Type to write a message...");
+  } else {
+    std::string shown = pending;
+    if (shown.size() > fit) shown = shown.substr(shown.size() - fit);
+    if (std::fmod(t, 1.0) < 0.5) shown += "|";
+    dText(v, ibx + 14, iby + 30, 18, 0xFFFFFFFFu, shown);
+  }
+  dText(v, px + pw / 2, py + ph - 10, 14, 0xFF8F93C9u,
+        "Buttons: Type = write | Send | Up/Down = history | Chat = close", -2.0f);
+}
+
 void refreshHud() {
   Settings s;
   std::vector<ChatLine> display;
@@ -497,7 +841,7 @@ void refreshHud() {
     status = g_status;
   }
 
-  if (!g_enabled.load() || !s.showHud) {
+  if (!g_enabled.load()) {
     pl::modmenu::submitDrawCommands(kModuleId, {});
     return;
   }
@@ -505,54 +849,51 @@ void refreshHud() {
   pl::modmenu::HudSurfaceSize surface = pl::modmenu::getHudSurfaceSize();
   if (surface.width < 200.0f) surface.width = 1280.0f;
   if (surface.height < 200.0f) surface.height = 720.0f;
+  const double t = nowSec();
 
-  const float size = static_cast<float>(s.textSize);
-  const float lineH = size * 1.3f;
-  const float pad = 8.0f;
-  const float panelW = std::max(260.0f, surface.width * 0.42f);
-  const size_t maxChars =
-      static_cast<size_t>(std::max(12.0f, (panelW - pad * 2) / (size * 0.55f)));
-
-  struct Row {
-    uint32_t color;
-    std::string text;
-  };
-  std::vector<Row> rows;
-  for (const auto &line : display) {
-    const std::string full = (line.fromUser ? "You: " : "AI: ") + line.text;
-    for (const auto &piece : wrapText(full, maxChars))
-      rows.push_back({line.fromUser ? 0xFF7FD6FFu : 0xFF8CFFB4u, piece});
+  CmdList cmds;
+  if (g_screenOpen.load()) {
+    drawChatScreen(cmds, s, display, status, surface.width, surface.height, t);
+    pl::modmenu::submitDrawCommands(kModuleId, cmds);
+    return;
   }
-  if (!status.empty()) rows.push_back({0xFFFFE08Au, status});
 
-  const size_t maxRows = static_cast<size_t>(s.maxLines);
-  if (rows.size() > maxRows) rows.erase(rows.begin(), rows.end() - static_cast<long>(maxRows));
-  if (rows.empty()) rows.push_back({0xFFCCCCCCu, "AI Chat ready - type a message in the menu and tap Send."});
+  if (s.showHud) {
+    const float size = static_cast<float>(s.textSize);
+    const float lineH = size * 1.3f;
+    const float pad = 8.0f;
+    const float panelW = std::max(260.0f, surface.width * 0.42f);
+    const size_t maxChars =
+        static_cast<size_t>(std::max(12.0f, (panelW - pad * 2) / (size * 0.55f)));
 
-  const float panelH = pad * 2 + lineH * static_cast<float>(rows.size());
-  const float x = (surface.width - panelW) * static_cast<float>(s.posX) / 100.0f;
-  const float y = (surface.height - panelH) * static_cast<float>(s.posY) / 100.0f;
+    struct Row {
+      uint32_t color;
+      std::string text;
+    };
+    std::vector<Row> rows;
+    for (const auto &line : display) {
+      const std::string full = (line.fromUser ? "You: " : "AI: ") + line.text;
+      for (const auto &piece : wrapText(full, maxChars))
+        rows.push_back({line.fromUser ? 0xFF7FD6FFu : 0xFF8CFFB4u, piece});
+    }
+    if (!status.empty()) rows.push_back({0xFFFFE08Au, status});
 
-  std::vector<pl::modmenu::DrawCommand> cmds;
-  pl::modmenu::DrawCommand bg;
-  bg.type = pl::modmenu::DrawCommandType::RectFilled;
-  bg.x = x;
-  bg.y = y;
-  bg.w = panelW;
-  bg.h = panelH;
-  bg.x3 = 8.0f; // corner radius
-  bg.color = 0x99000000u;
-  cmds.push_back(bg);
+    const size_t maxRows = static_cast<size_t>(s.maxLines);
+    if (rows.size() > maxRows) rows.erase(rows.begin(), rows.end() - static_cast<long>(maxRows));
+    if (rows.empty()) rows.push_back({0xFFCCCCCCu, "AI Chat ready - tap the Chat button for the chat screen."});
 
-  for (size_t i = 0; i < rows.size(); ++i) {
-    pl::modmenu::DrawCommand t;
-    t.type = pl::modmenu::DrawCommandType::Text;
-    t.x = x + pad;
-    t.y = y + pad + size + lineH * static_cast<float>(i);
-    t.size = size;
-    t.color = rows[i].color;
-    t.text = rows[i].text;
-    cmds.push_back(std::move(t));
+    const float panelH = pad * 2 + lineH * static_cast<float>(rows.size());
+    const float x = (surface.width - panelW) * static_cast<float>(s.posX) / 100.0f;
+    const float y = (surface.height - panelH) * static_cast<float>(s.posY) / 100.0f;
+
+    dRect(cmds, x, y, panelW, panelH, 8.0f, 0x99000000u);
+    for (size_t i = 0; i < rows.size(); ++i)
+      dText(cmds, x + pad, y + pad + size + lineH * static_cast<float>(i), size, rows[i].color, rows[i].text);
+  }
+
+  if (s.companion) {
+    drawGhost(cmds, surface.width - 80.0f, surface.height * 0.62f, 0.7f, t,
+              currentEmotion(t), t < g_talkUntil.load());
   }
   pl::modmenu::submitDrawCommands(kModuleId, cmds);
 }
@@ -569,7 +910,7 @@ void addDisplay(bool fromUser, const std::string &text) {
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_display.push_back({fromUser, text});
-    if (g_display.size() > 40) g_display.erase(g_display.begin());
+    if (g_display.size() > 100) g_display.erase(g_display.begin());
   }
   refreshHud();
 }
@@ -602,7 +943,28 @@ JNIEnv *attachEnv(bool &attached) {
   return env;
 }
 
-void speakText(const std::string &textIn) {
+void speakText(const std::string &textIn, int emo) {
+  int pitchPct = 100, ratePct = 100;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    pitchPct = g_settings.voicePitch;
+    ratePct = g_settings.voiceRate;
+  }
+  float pitch = static_cast<float>(pitchPct) / 100.0f;
+  float rate = static_cast<float>(ratePct) / 100.0f;
+  switch (emo) {
+  case EmoHappy: pitch *= 1.12f; break;
+  case EmoLaugh: pitch *= 1.2f; rate *= 1.1f; break;
+  case EmoSad: pitch *= 0.85f; rate *= 0.85f; break;
+  case EmoSurprised: pitch *= 1.25f; break;
+  case EmoAngry: pitch *= 0.9f; rate *= 1.1f; break;
+  case EmoLove: pitch *= 1.08f; rate *= 0.92f; break;
+  case EmoScared: pitch *= 1.2f; rate *= 1.15f; break;
+  case EmoShy: pitch *= 1.05f; rate *= 0.9f; break;
+  default: break;
+  }
+  pitch = std::clamp(pitch, 0.3f, 2.5f);
+  rate = std::clamp(rate, 0.3f, 2.5f);
   std::string text = textIn;
   if (text.size() > 700) text.resize(700);
   bool attached = false;
@@ -641,11 +1003,17 @@ void speakText(const std::string &textIn) {
         ttsCls, "speak",
         "(Ljava/lang/CharSequence;ILandroid/os/Bundle;Ljava/lang/String;)I");
     clearEx();
+    jmethodID setPitch = env->GetMethodID(ttsCls, "setPitch", "(F)I");
+    jmethodID setRate = env->GetMethodID(ttsCls, "setSpeechRate", "(F)I");
+    clearEx();
     if (speak) {
       jstring jt = env->NewStringUTF(text.c_str());
       jstring id = env->NewStringUTF("ai_chat");
       // The voice engine starts up in the background: retry for a few seconds.
       for (int i = 0; i < 24 && !g_shuttingDown.load(); ++i) {
+        if (setPitch) env->CallIntMethod(g_tts, setPitch, static_cast<double>(pitch));
+        if (setRate) env->CallIntMethod(g_tts, setRate, static_cast<double>(rate));
+        clearEx();
         const jint r = env->CallIntMethod(g_tts, speak, jt, 0,
                                           static_cast<jobject>(nullptr), id);
         clearEx();
@@ -674,6 +1042,48 @@ void shutdownTts() {
   }
   g_tts = nullptr;
   if (env && attached) g_vm->DetachCurrentThread();
+}
+
+const std::string kEmotionRule =
+    " You are also a cute friendly ghost companion named Boo with real feelings. "
+    "Begin EVERY reply with exactly one emotion tag in square brackets, chosen from: "
+    "[happy] [sad] [surprised] [angry] [love] [scared] [laugh] [shy], "
+    "then your short reply.";
+
+int parseEmotion(std::string &reply) {
+  size_t i = 0;
+  while (i < reply.size() && std::isspace(static_cast<unsigned char>(reply[i]))) ++i;
+  int emo = -1;
+  if (i < reply.size() && reply[i] == '[') {
+    const size_t end = reply.find(']', i);
+    if (end != std::string::npos && end - i <= 12) {
+      std::string tag = reply.substr(i + 1, end - i - 1);
+      for (auto &c : tag) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (tag == "happy") emo = EmoHappy;
+      else if (tag == "sad") emo = EmoSad;
+      else if (tag == "surprised") emo = EmoSurprised;
+      else if (tag == "angry") emo = EmoAngry;
+      else if (tag == "love") emo = EmoLove;
+      else if (tag == "scared") emo = EmoScared;
+      else if (tag == "laugh") emo = EmoLaugh;
+      else if (tag == "shy") emo = EmoShy;
+      if (emo >= 0 || tag.size() <= 10) {
+        reply = trim(reply.substr(end + 1));
+        if (emo < 0) emo = EmoHappy;
+      }
+    }
+  }
+  if (emo < 0) { // no tag: guess from the words
+    std::string low = reply;
+    for (auto &c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low.find("haha") != std::string::npos || low.find("lol") != std::string::npos) emo = EmoLaugh;
+    else if (low.find("sorry") != std::string::npos || low.find("sad") != std::string::npos) emo = EmoSad;
+    else if (low.find("wow") != std::string::npos || low.find("whoa") != std::string::npos) emo = EmoSurprised;
+    else if (low.find("love") != std::string::npos) emo = EmoLove;
+    else if (low.find('!') != std::string::npos) emo = EmoHappy;
+    else emo = EmoIdle;
+  }
+  return emo;
 }
 
 void askAi(const std::string &userText) {
@@ -707,7 +1117,7 @@ void askAi(const std::string &userText) {
                {"x-api-key", key},
                {"anthropic-version", "2023-06-01"}};
     body = "{\"model\":\"" + jsonEscape(model) + "\",\"max_tokens\":400,\"system\":\"" +
-           jsonEscape(s.persona) + "\",\"messages\":[";
+           jsonEscape(s.persona + kEmotionRule) + "\",\"messages\":[";
   } else {
     // ChatGPT, Groq and Gemini all speak the OpenAI chat format.
     url = "https://api.openai.com/v1/chat/completions";
@@ -718,7 +1128,7 @@ void askAi(const std::string &userText) {
                {"Authorization", "Bearer " + key}};
     body = "{\"model\":\"" + jsonEscape(model) +
            "\",\"messages\":[{\"role\":\"system\",\"content\":\"" +
-           jsonEscape(s.persona) + "\"}";
+           jsonEscape(s.persona + kEmotionRule) + "\"}";
   }
   for (size_t i = 0; i < convo.size(); ++i) {
     if (claude && i > 0) body += ",";
@@ -746,6 +1156,16 @@ void askAi(const std::string &userText) {
 
   if (g_shuttingDown.load()) return;
 
+  int emo = EmoIdle;
+  if (error.empty()) {
+    emo = parseEmotion(reply);
+    if (reply.empty()) reply = "...";
+    const double t = nowSec();
+    g_emotion = emo;
+    g_emotionUntil = t + 10.0;
+    g_talkUntil = t + std::min(8.0, 1.0 + static_cast<double>(reply.size()) * 0.06);
+  }
+
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (error.empty()) {
@@ -764,7 +1184,7 @@ void askAi(const std::string &userText) {
     }
     if (say) {
       try {
-        speakText(reply);
+        speakText(reply, emo);
       } catch (...) {
       }
     }
@@ -847,6 +1267,9 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "maxLines") g_settings.maxLines = std::clamp(toInt(value, 8), 3, 20);
     else if (key == "showHud") g_settings.showHud = toBool(value, true);
     else if (key == "speak") g_settings.speak = toBool(value, false);
+    else if (key == "companion") g_settings.companion = toBool(value, true);
+    else if (key == "voicePitch") g_settings.voicePitch = std::clamp(toInt(value, 100), 50, 200);
+    else if (key == "voiceRate") g_settings.voiceRate = std::clamp(toInt(value, 100), 50, 200);
     else if (key == "message") {
       g_pendingMessage = std::string(value);
       persist = false;
@@ -924,6 +1347,12 @@ public:
                     s.showHud ? "true" : "false")
             .config("speak", "Voice: read replies out loud", ConfigType::Toggle,
                     s.speak ? "true" : "false")
+            .config("companion", "Show ghost friend", ConfigType::Toggle,
+                    s.companion ? "true" : "false")
+            .config("voicePitch", "Voice pitch (%)", ConfigType::SliderInt,
+                    std::to_string(s.voicePitch), "50", "200")
+            .config("voiceRate", "Voice speed (%)", ConfigType::SliderInt,
+                    std::to_string(s.voiceRate), "50", "200")
             .config("textSize", "Text size", ConfigType::SliderInt,
                     std::to_string(s.textSize), "10", "32")
             .config("maxLines", "Lines shown", ConfigType::SliderInt,
@@ -934,6 +1363,50 @@ public:
                     std::to_string(s.posY), "0", "100")
             .onConfigChanged(onConfigChanged)
             .registerModule();
+    // On-screen buttons (drag them where you like in the HUD editor).
+    auto makeBtn = [](const char *id, const char *name, const char *label,
+                      std::function<void()> fn) {
+      (void)pl::modmenu::ButtonBuilder(id, name)
+          .moduleId(kModuleId)
+          .label(label)
+          .behavior(pl::modmenu::ButtonBehavior::Click)
+          .onEvent([fn](std::string_view, pl::modmenu::ButtonEvent ev, float) {
+            if (ev == pl::modmenu::ButtonEvent::Click) fn();
+          })
+          .registerButton();
+    };
+    makeBtn("ai_chat.btn_open", "AI Chat: open/close chat screen", "Chat", []() {
+      g_screenOpen = !g_screenOpen.load();
+      g_scroll = 0;
+      refreshHud();
+    });
+    makeBtn("ai_chat.btn_type", "AI Chat: type a message", "Type",
+            []() { pl::modmenu::requestOpenMenu(); });
+    makeBtn("ai_chat.btn_send", "AI Chat: send message", "Send", []() { startSend(); });
+    makeBtn("ai_chat.btn_up", "AI Chat: older messages", "Up", []() {
+      g_scroll = g_scroll.load() + 90;
+      refreshHud();
+    });
+    makeBtn("ai_chat.btn_down", "AI Chat: newer messages", "Down", []() {
+      g_scroll = std::max(0, g_scroll.load() - 90);
+      refreshHud();
+    });
+
+    // Animation ticker for the ghost.
+    g_ticker = std::thread([]() {
+      while (!g_shuttingDown.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (g_enabled.load() && !g_shuttingDown.load()) {
+          bool anim;
+          {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            anim = g_settings.companion;
+          }
+          if (anim || g_screenOpen.load()) refreshHud();
+        }
+      }
+    });
+
     const bool ok = chatOk && settingsOk;
     LOGI("load: module registered = %d", ok ? 1 : 0);
     return ok;
@@ -950,6 +1423,10 @@ public:
   bool unload(pl::mod::ModContext &) {
     g_shuttingDown = true;
     g_enabled = false;
+    if (g_ticker.joinable()) g_ticker.join();
+    for (const char *id : {"ai_chat.btn_open", "ai_chat.btn_type", "ai_chat.btn_send",
+                           "ai_chat.btn_up", "ai_chat.btn_down"})
+      pl::modmenu::unregisterButton(id);
     std::vector<std::thread> workers;
     {
       std::lock_guard<std::mutex> lock(g_mutex);
