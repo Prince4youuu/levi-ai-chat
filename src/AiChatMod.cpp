@@ -323,15 +323,15 @@ void loadSettings() {
     else if (k == "companion") s.companion = toBool(v, true);
     else if (k == "voicePitch") s.voicePitch = std::clamp(toInt(v, 100), 50, 200);
     else if (k == "voiceRate") s.voiceRate = std::clamp(toInt(v, 100), 50, 200);
-    else if (k == "character") s.character = std::clamp(toInt(v, 1), 0, 2);
+    else if (k == "character") s.character = std::clamp(toInt(v, 1), 0, 3);
     else if (k == "mode") s.mode = std::clamp(toInt(v, 2), 0, 2);
     else if (k == "picKey") s.picKey = toBool(v, true);
     else if (k == "closeMenu") s.closeMenu = toBool(v, true);
     else if (k == "name") s.name = v;
-    else if (k == "hairColor") s.hairColor = std::clamp(toInt(v, 0), 0, 8);
+    else if (k == "hairColor") s.hairColor = std::clamp(toInt(v, 0), 0, 9);
     else if (k == "hairStyle") s.hairStyle = std::clamp(toInt(v, 0), 0, 4);
     else if (k == "eyeColor") s.eyeColor = std::clamp(toInt(v, 0), 0, 5);
-    else if (k == "outfit") s.outfit = std::clamp(toInt(v, 0), 0, 7);
+    else if (k == "outfit") s.outfit = std::clamp(toInt(v, 0), 0, 8);
     else if (k == "accessory") s.accessory = std::clamp(toInt(v, 0), 0, 5);
     else if (k == "pet") s.pet = std::clamp(toInt(v, 1), 0, 3);
     else if (k == "theme") s.theme = std::clamp(toInt(v, 0), 0, 4);
@@ -636,6 +636,8 @@ int currentEmotion(double t) {
   return EmoIdle;
 }
 
+float gGait = 0.0f, gGaitI = 0.0f; // walk cycle phase / strength (draw thread only)
+
 void drawGhost(CmdList &v, float cx, float cy, float k, double t, int emo, bool talking) {
   const uint32_t kDark = 0xFF2B2B45u;
   const uint32_t kMouth = 0xFF8A2D4Fu;
@@ -793,13 +795,13 @@ void drawGhost(CmdList &v, float cx, float cy, float k, double t, int emo, bool 
 
 
 struct HairPal { uint32_t main, dark; };
-const HairPal kHair[9] = {{0xFFFF9EC7u, 0xFFF27DB0u}, {0xFFC3A6FFu, 0xFFA98BF2u}, {0xFF8FE3C8u, 0xFF6CCBAEu},
+const HairPal kHair[10] = {{0xFFFF9EC7u, 0xFFF27DB0u}, {0xFFC3A6FFu, 0xFFA98BF2u}, {0xFF8FE3C8u, 0xFF6CCBAEu},
                           {0xFF8FD3FFu, 0xFF6DB8F0u}, {0xFFB8896Bu, 0xFF9A6E52u}, {0xFF4A4458u, 0xFF353043u},
-                          {0xFFFFD98Au, 0xFFF2C46Au}, {0xFFFF7A7Au, 0xFFE55F5Fu}, {0xFFE3DDEBu, 0xFFC9C0D6u}};
+                          {0xFFFFD98Au, 0xFFF2C46Au}, {0xFFFF7A7Au, 0xFFE55F5Fu}, {0xFFE3DDEBu, 0xFFC9C0D6u}, {0xFFD2C4F4u, 0xFFB7A6EAu}};
 const uint32_t kEyes[6] = {0xFF7B61FFu, 0xFF4DA3FFu, 0xFF3DC98Au, 0xFFFF6FA8u, 0xFF9A6240u, 0xFFFFB82Eu};
-const HairPal kOutfit[8] = {{0xFF9A86FFu, 0xFFB5A6FFu}, {0xFFFF8FB8u, 0xFFFFB0CFu}, {0xFF7FD9B5u, 0xFFA3E8CCu},
+const HairPal kOutfit[9] = {{0xFF9A86FFu, 0xFFB5A6FFu}, {0xFFFF8FB8u, 0xFFFFB0CFu}, {0xFF7FD9B5u, 0xFFA3E8CCu},
                             {0xFF6DB8F0u, 0xFF9BD0FAu}, {0xFFE85D75u, 0xFFF08A9Cu}, {0xFF4A4458u, 0xFF625B72u},
-                            {0xFFFFC857u, 0xFFFFD98Au}, {0xFFF5F0FFu, 0xFFFFFFFFu}};
+                            {0xFFFFC857u, 0xFFFFD98Au}, {0xFFF5F0FFu, 0xFFFFFFFFu}, {0xFFA8D8D8u, 0xFFC8B8F0u}};
 
 void drawPet(CmdList &v, int pet, float px, float py, float k, double t) {
   const float ft = static_cast<float>(t);
@@ -834,8 +836,8 @@ void drawPet(CmdList &v, int pet, float px, float py, float k, double t) {
 
 void drawGirl(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo,
               bool talking) {
-  const HairPal hp = kHair[std::clamp(st.hairColor, 0, 8)];
-  const HairPal op = kOutfit[std::clamp(st.outfit, 0, 7)];
+  const HairPal hp = kHair[std::clamp(st.hairColor, 0, 9)];
+  const HairPal op = kOutfit[std::clamp(st.outfit, 0, 8)];
   const uint32_t kIris = kEyes[std::clamp(st.eyeColor, 0, 5)];
   const uint32_t kDark = 0xFF3A2A4Eu, kSkin = 0xFFFFE6D6u, kMouth = 0xFF9B3558u;
   const uint32_t kHairC = hp.main, kHairDark = hp.dark, kDress = op.main;
@@ -885,22 +887,36 @@ void drawGirl(CmdList &v, const Settings &st, float cx, float cy, float k, doubl
   }
 
   // ---- legs + shoes ----
-  dRect(v, cx - 17 * k, cy + 88 * k, 11 * k, 28 * k + hop, 5 * k, kSkin);
-  dRect(v, cx + 6 * k, cy + 88 * k, 11 * k, 28 * k + hop, 5 * k, kSkin);
-  dCircle(v, cx - 12 * k, groundY - 4 * k, 9 * k, 0xFFFF6F91u);
-  dCircle(v, cx + 12 * k, groundY - 4 * k, 9 * k, 0xFFFF6F91u);
+  const float gs0 = std::sin(gGait), gs1 = -gs0;
+  const float lx0 = gs0 * 9.0f * gGaitI * k, lx1 = gs1 * 9.0f * gGaitI * k;
+  const float lf0 = std::max(0.0f, std::cos(gGait)) * 7.0f * gGaitI * k;
+  const float lf1 = std::max(0.0f, -std::cos(gGait)) * 7.0f * gGaitI * k;
+  const uint32_t shoeC = st.outfit == 8 ? 0xFFC9B8F0u : 0xFFFF6F91u;
+  dRect(v, cx - 17 * k + lx0, cy + 88 * k, 11 * k, 28 * k + hop - lf0, 5 * k, kSkin);
+  dRect(v, cx + 6 * k + lx1, cy + 88 * k, 11 * k, 28 * k + hop - lf1, 5 * k, kSkin);
+  dCircle(v, cx - 12 * k + lx0, groundY - 4 * k - lf0, 9 * k, shoeC);
+  dCircle(v, cx + 12 * k + lx1, groundY - 4 * k - lf1, 9 * k, shoeC);
 
   // ---- dress ----
   dRect(v, cx - 26 * k, cy + 42 * k, 52 * k, 50 * k, 15 * k, kDress);
   dRect(v, cx - 36 * k, cy + 76 * k, 72 * k, 16 * k, 8 * k, op.dark);
   dTri(v, cx - 10 * k, cy + 44 * k, cx + 10 * k, cy + 44 * k, cx, cy + 58 * k, 0xFFFFFFFFu);
   dCircle(v, cx, cy + 60 * k, 4 * k, 0xFFFFD166u);
+  if (st.outfit == 8) { // maid: white apron, frill hem, bows
+    dRect(v, cx - 17 * k, cy + 54 * k, 34 * k, 36 * k, 10 * k, 0xFFFFFFFFu);
+    for (int i = -4; i <= 4; ++i) dCircle(v, cx + static_cast<float>(i) * 8.5f * k, cy + 92 * k, 5.5f * k, 0xFFFFFFFFu);
+    dTri(v, cx, cy + 46 * k, cx - 13 * k, cy + 38 * k, cx - 13 * k, cy + 54 * k, 0xFFFF9EC7u);
+    dTri(v, cx, cy + 46 * k, cx + 13 * k, cy + 38 * k, cx + 13 * k, cy + 54 * k, 0xFFFF9EC7u);
+    dCircle(v, cx, cy + 46 * k, 4 * k, 0xFFF27DB0u);
+    dCircle(v, cx - 8 * k, cy + 80 * k, 3.5f * k, 0xFFFF9EC7u);
+  }
 
   // ---- arms ----
   const float wave = excited ? std::sin(ft * 10.0f) * 12.0f * k : std::sin(ft * 2.0f) * 3.0f * k;
-  dLine(v, cx - 24 * k, cy + 52 * k, cx - 38 * k, cy + 72 * k + std::sin(ft * 2.0f) * 3 * k, 9 * k, kSkin);
-  dCircle(v, cx - 38 * k, cy + 74 * k + std::sin(ft * 2.0f) * 3 * k, 6.5f * k, kSkin);
-  const float hx = cx + 42 * k, hy = excited ? cy + 36 * k + wave : cy + 74 * k + wave * 0.3f;
+  const float armS = std::sin(gGait) * 9.0f * gGaitI * k;
+  dLine(v, cx - 24 * k, cy + 52 * k, cx - 38 * k + armS * 0.5f, cy + 72 * k + std::sin(ft * 2.0f) * 3 * k, 9 * k, kSkin);
+  dCircle(v, cx - 38 * k + armS * 0.5f, cy + 74 * k + std::sin(ft * 2.0f) * 3 * k, 6.5f * k, kSkin);
+  const float hx = cx + 42 * k - armS * 0.5f, hy = excited ? cy + 36 * k + wave : cy + 74 * k + wave * 0.3f;
   dLine(v, cx + 24 * k, cy + 52 * k, hx, hy, 9 * k, kSkin);
   dCircle(v, hx, hy, 6.5f * k, kSkin);
 
@@ -942,6 +958,13 @@ void drawGirl(CmdList &v, const Settings &st, float cx, float cy, float k, doubl
   if (style == 4) { // bob side locks
     dCircle(v, hx0 - 44 * k, cy - 6 * k, 12 * k, kHairC);
     dCircle(v, hx0 + 44 * k, cy - 6 * k, 12 * k, kHairC);
+  }
+
+  if (st.outfit == 8) { // ruffled maid headband + mint hair bows
+    for (int i = -4; i <= 4; ++i)
+      dCircle(v, hx0 + static_cast<float>(i) * 9.5f * k, cy - 50 * k + std::fabs(static_cast<float>(i)) * 1.8f * k, 7 * k, 0xFFFFFFFFu);
+    dCircle(v, hx0 - 40 * k, cy - 12 * k, 6 * k, 0xFF9ED8D0u);
+    dCircle(v, hx0 + 40 * k, cy - 12 * k, 6 * k, 0xFF9ED8D0u);
   }
 
   // accessories
@@ -1439,6 +1462,8 @@ float stepWalk(double t, float W, float H, double tapT) {
   if (w.x > xmax) { w.x = xmax; w.dir = -1.0f; }
   if (w.x < xmin) { w.x = xmin; w.dir = 1.0f; }
   w.phase += static_cast<float>(dt) * (5.0f + 9.0f * w.intensity);
+  gGait = w.phase;
+  gGaitI = w.intensity;
   const float step = std::fabs(std::sin(w.phase));
   gHop = -step * 9.0f * w.intensity;
   gSway = std::sin(w.phase) * 4.0f * w.intensity;
@@ -1451,6 +1476,192 @@ float stepWalk(double t, float W, float H, double tapT) {
   return w.x;
 }
 
+// ---------------------------------------------------------------------------
+// Blocky "game style" character: little Minecraft-like cubes with a pixel face
+// ---------------------------------------------------------------------------
+struct P2 {
+  float x, y;
+};
+uint32_t shadeCol(uint32_t c, float f) {
+  auto ch = [&](int sh) {
+    return std::clamp(static_cast<int>(static_cast<float>((c >> sh) & 0xFF) * f), 0, 255);
+  };
+  return (c & 0xFF000000u) | (static_cast<uint32_t>(ch(16)) << 16) | (static_cast<uint32_t>(ch(8)) << 8) |
+         static_cast<uint32_t>(ch(0));
+}
+void dQuad(CmdList &v, P2 a, P2 b, P2 c, P2 d, uint32_t col) {
+  dTri(v, a.x, a.y, b.x, b.y, c.x, c.y, col);
+  dTri(v, a.x, a.y, c.x, c.y, d.x, d.y, col);
+}
+// p = TL, TR, BR, BL of the front face; the cube's depth is pushed up and to the right.
+void dExtrude(CmdList &v, const P2 p[4], float depth, uint32_t col) {
+  const float ox = depth * 0.5f, oy = -depth * 0.35f;
+  const uint32_t dark = shadeCol(col, 0.7f), light = shadeCol(col, 1.1f);
+  P2 q[4];
+  for (int i = 0; i < 4; ++i) q[i] = {p[i].x + ox, p[i].y + oy};
+  dQuad(v, q[0], q[1], q[2], q[3], dark);
+  for (int i = 3; i >= 0; --i) {
+    const int j = (i + 1) % 4;
+    dQuad(v, p[i], p[j], q[j], q[i], i == 0 ? light : dark);
+  }
+  dQuad(v, p[0], p[1], p[2], p[3], col);
+}
+void dBox(CmdList &v, float x, float y, float w, float h, float depth, uint32_t col) {
+  const P2 p[4] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+  dExtrude(v, p, depth, col);
+}
+// A limb from a pivot to a foot point, split in coloured segments (t0..t1 along the limb).
+void dLimb(CmdList &v, P2 pv, P2 ft, float w, float depth, float t0, float t1, uint32_t col) {
+  const float dx = ft.x - pv.x, dy = ft.y - pv.y;
+  const float len = std::max(0.001f, std::sqrt(dx * dx + dy * dy));
+  const float nx = dy / len * w * 0.5f, ny = -dx / len * w * 0.5f;
+  const P2 a{pv.x + dx * t0, pv.y + dy * t0}, b{pv.x + dx * t1, pv.y + dy * t1};
+  const P2 p[4] = {{a.x - nx, a.y - ny}, {a.x + nx, a.y + ny}, {b.x + nx, b.y + ny}, {b.x - nx, b.y - ny}};
+  dExtrude(v, p, depth, col);
+}
+
+void drawBlocky(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo, bool talking) {
+  const HairPal hp = kHair[std::clamp(st.hairColor, 0, 9)];
+  const HairPal op = kOutfit[std::clamp(st.outfit, 0, 8)];
+  const uint32_t iris = kEyes[std::clamp(st.eyeColor, 0, 5)];
+  const uint32_t skin = 0xFFFFDCC8u, dark = 0xFF3A2A4Eu, pink = 0xFFFF8FB0u, white = 0xFFFFFFFFu;
+  const float ft = static_cast<float>(t);
+  const float u = 5.6f * k;
+  const float feet = cy + 119.0f * k;
+  const float legLen = 9.0f * u, legTop = feet - legLen;
+  const float bodyTop = legTop - 12.0f * u;
+  const float headTop = bodyTop - 8.0f * u;
+  const bool excited = emo == EmoHappy || emo == EmoLaugh || emo == EmoLove;
+  const float hx = cx - 4.0f * u + std::sin(ft * 1.7f) * 0.25f * u;
+  const uint32_t stocking = 0xFFF4EEFFu, shoe = shadeCol(op.dark, 0.95f);
+
+  dRect(v, cx - 7 * u, feet - 0.5f * u, 14 * u, 2.2f * u, 1.1f * u, 0x33000000u);
+
+  // hair behind head and shoulders
+  dBox(v, hx - 0.8f * u, headTop + 1.0f * u, 9.6f * u, 12.0f * u, 3.0f * u, hp.dark);
+
+  // legs (swing along the walk cycle)
+  const float sw = std::sin(gGait) * gGaitI * 0.85f;
+  for (int side = 0; side < 2; ++side) {
+    const float sgn = side == 0 ? 1.0f : -1.0f;
+    const float th = sw * sgn;
+    const P2 pv{cx + (side == 0 ? -2.2f : 2.2f) * u, legTop};
+    const P2 ft2{pv.x - std::sin(th) * legLen * 0.5f, pv.y + std::cos(th) * legLen + std::sin(th) * legLen * 0.35f -
+                 std::max(0.0f, std::sin(th)) * 1.2f * u};
+    dLimb(v, pv, ft2, 3.4f * u, 3.4f * u, 0.0f, 0.68f, stocking);
+    dLimb(v, pv, ft2, 3.6f * u, 3.8f * u, 0.68f, 1.0f, shoe);
+  }
+
+  // body: bodice + skirt
+  dBox(v, cx - 4.0f * u, bodyTop, 8.0f * u, 8.0f * u, 4.0f * u, op.main);
+  dBox(v, cx - 5.0f * u, bodyTop + 8.0f * u, 10.0f * u, 4.2f * u, 5.0f * u, op.dark);
+  if (st.outfit == 8) { // apron, bow, frills
+    dRect(v, cx - 2.5f * u, bodyTop + 1.5f * u, 5.0f * u, 9.0f * u, 0, white);
+    dRect(v, cx - 2.5f * u, bodyTop + 3.2f * u, 5.0f * u, 0.5f * u, 0, 0xFFE9D9F5u);
+    dRect(v, cx - 2.0f * u, bodyTop + 0.1f * u, 4.0f * u, 1.6f * u, 0, pink);
+    dRect(v, cx - 0.5f * u, bodyTop + 0.4f * u, 1.0f * u, 1.0f * u, 0, shadeCol(pink, 0.8f));
+    for (int i = 0; i < 5; ++i)
+      dRect(v, cx - 5.0f * u + static_cast<float>(i) * 2.0f * u, bodyTop + 11.6f * u, 1.7f * u, 1.0f * u, 0, white);
+  }
+
+  // arms
+  const float len = 9.0f * u;
+  for (int side = 0; side < 2; ++side) {
+    const float sgn = side == 0 ? -1.0f : 1.0f; // left arm swings opposite to the left leg
+    const P2 pv{cx + (side == 0 ? -5.3f : 5.3f) * u, bodyTop + 1.0f * u};
+    P2 ft2;
+    if (side == 1 && excited) { // wave
+      const float phi = 2.5f + 0.45f * std::sin(ft * 11.0f);
+      ft2 = {pv.x + std::sin(phi) * len, pv.y - std::cos(phi) * len * -1.0f};
+    } else {
+      const float th = sw * sgn * 1.1f;
+      ft2 = {pv.x - std::sin(th) * len * 0.5f + (side == 0 ? -0.3f : 0.3f) * u,
+             pv.y + std::cos(th) * len + std::sin(th) * len * 0.35f};
+    }
+    dLimb(v, pv, ft2, 2.8f * u, 3.0f * u, 0.0f, 0.38f, op.main);
+    dLimb(v, pv, ft2, 2.6f * u, 3.0f * u, 0.38f, 0.85f, skin);
+    dLimb(v, pv, ft2, 2.9f * u, 3.2f * u, 0.85f, 1.0f, white);
+  }
+
+  // head
+  dBox(v, hx, headTop, 8.0f * u, 8.0f * u, 8.0f * u, skin);
+  // hair cap, side locks, bangs
+  dBox(v, hx - 0.25f * u, headTop - 0.35f * u, 8.5f * u, 2.6f * u, 8.6f * u, hp.main);
+  dRect(v, hx - 0.25f * u, headTop + 2.0f * u, 1.5f * u, 5.5f * u, 0, hp.main);
+  dRect(v, hx + 6.8f * u, headTop + 2.0f * u, 1.5f * u, 5.5f * u, 0, hp.main);
+  dQuad(v, {hx + 8.0f * u, headTop + 2.0f * u}, {hx + 12.0f * u, headTop - 0.8f * u},
+        {hx + 12.0f * u, headTop + 4.7f * u}, {hx + 8.0f * u, headTop + 7.5f * u}, shadeCol(hp.main, 0.75f));
+  dRect(v, hx + 1.2f * u, headTop + 2.2f * u, 2.0f * u, 1.7f * u, 0, hp.main);
+  dRect(v, hx + 3.6f * u, headTop + 2.2f * u, 1.6f * u, 1.1f * u, 0, hp.main);
+  dRect(v, hx + 5.2f * u, headTop + 2.2f * u, 1.7f * u, 1.9f * u, 0, hp.main);
+  // pastel streak on the fringe for a figurine feel
+  dRect(v, hx + 1.2f * u, headTop + 2.2f * u, 2.0f * u, 0.5f * u, 0, shadeCol(hp.dark, 1.05f));
+  if (st.outfit == 8) { // maid headband
+    for (int i = 0; i < 8; ++i) dRect(v, hx + static_cast<float>(i) * 1.0f * u, headTop - 0.9f * u, 1.0f * u, 1.0f * u, 0, white);
+    dRect(v, hx - 0.6f * u, headTop + 1.6f * u, 1.0f * u, 1.0f * u, 0, 0xFF9ED8D0u);
+    dRect(v, hx + 7.6f * u, headTop + 1.6f * u, 1.0f * u, 1.0f * u, 0, 0xFF9ED8D0u);
+  }
+  if (st.accessory == 2) { // cat ears
+    dBox(v, hx + 0.3f * u, headTop - 2.4f * u, 2.0f * u, 2.0f * u, 1.2f * u, hp.dark);
+    dBox(v, hx + 5.7f * u, headTop - 2.4f * u, 2.0f * u, 2.0f * u, 1.2f * u, hp.dark);
+    dRect(v, hx + 0.9f * u, headTop - 1.7f * u, 0.9f * u, 1.1f * u, 0, 0xFFFFB6D1u);
+    dRect(v, hx + 6.3f * u, headTop - 1.7f * u, 0.9f * u, 1.1f * u, 0, 0xFFFFB6D1u);
+  } else if (st.accessory == 0) { // bow
+    dRect(v, hx + 5.6f * u, headTop + 0.1f * u, 2.4f * u, 1.8f * u, 0, 0xFFFF5C8Au);
+  }
+
+  // face
+  const float ey = headTop + 4.0f * u;
+  const bool blink = std::fmod(ft + 1.3f, 3.6f) < 0.13f;
+  for (int side = 0; side < 2; ++side) {
+    const float ex = hx + (side == 0 ? 1.4f : 5.1f) * u, cxE = ex + 0.75f * u;
+    const float sgn = side == 0 ? 1.0f : -1.0f;
+    auto eye = [&](float w, float h) {
+      dRect(v, ex - 0.1f * u, ey - 0.35f * u, w + 0.2f * u, 0.45f * u, 0, dark);
+      dRect(v, ex, ey, w, h, 0, white);
+      dRect(v, ex + w * 0.15f, ey + h * 0.1f, w * 0.7f, h * 0.9f, 0, iris);
+      dRect(v, ex + w * 0.25f, ey + h * 0.2f, w * 0.3f, h * 0.3f, 0, white);
+    };
+    if (blink && emo != EmoHappy && emo != EmoLaugh && emo != EmoLove) {
+      dRect(v, ex, ey + 1.0f * u, 1.7f * u, 0.4f * u, 0, dark);
+    } else if (emo == EmoHappy || emo == EmoLaugh) {
+      dLine(v, ex - 0.1f * u, ey + 1.5f * u, cxE, ey + 0.4f * u, 0.5f * u, dark);
+      dLine(v, cxE, ey + 0.4f * u, ex + 1.8f * u, ey + 1.5f * u, 0.5f * u, dark);
+    } else if (emo == EmoLove) {
+      dHeart(v, cxE, ey + 0.9f * u, 1.0f * u * (1.0f + 0.12f * std::sin(ft * 8.0f)), 0xFFFF4F93u);
+    } else if (emo == EmoSurprised || emo == EmoScared) {
+      eye(1.7f, 2.3f);
+    } else if (emo == EmoSad) {
+      eye(1.5f, 1.9f);
+      dLine(v, ex - 0.1f * u, ey - 1.1f * u - sgn * 0.1f * u, ex + 1.7f * u, ey - 1.6f * u * sgn * -0.0f - 0.6f * u + sgn * 0.5f * u, 0.4f * u, dark);
+      dRect(v, ex + 0.6f * u, ey + 2.2f * u + std::fmod(ft * 2.0f, 1.0f) * u, 0.5f * u, 0.8f * u, 0, 0xFF8FD3FFu);
+    } else if (emo == EmoAngry) {
+      eye(1.5f, 1.8f);
+      dLine(v, ex - 0.2f * u, ey - 0.9f * u - sgn * 0.5f * u, ex + 1.8f * u, ey - 0.9f * u + sgn * 0.5f * u, 0.5f * u, dark);
+    } else {
+      eye(1.5f, 2.0f);
+    }
+  }
+  uint32_t blush = emo == EmoAngry ? 0xAAFF5050u : (emo == EmoShy || emo == EmoLove) ? 0xCCFF6F94u : 0x88FF8FB0u;
+  dRect(v, hx + 0.7f * u, ey + 2.1f * u, 1.7f * u, 0.8f * u, 0, blush);
+  dRect(v, hx + 5.6f * u, ey + 2.1f * u, 1.7f * u, 0.8f * u, 0, blush);
+  const float my = headTop + 6.5f * u;
+  const bool open = talking && std::sin(ft * 17.0f) > -0.2f;
+  if (open || emo == EmoLaugh || emo == EmoHappy) {
+    dRect(v, hx + 3.0f * u, my, 2.0f * u, 1.1f * u, 0, 0xFF8E2F4Eu);
+    dRect(v, hx + 3.3f * u, my + 0.5f * u, 1.4f * u, 0.6f * u, 0, pink);
+  } else if (emo == EmoSurprised || emo == EmoScared) {
+    dRect(v, hx + 3.4f * u, my, 1.2f * u, 1.2f * u, 0, 0xFF8E2F4Eu);
+  } else if (emo == EmoSad) {
+    dRect(v, hx + 3.2f * u, my + 0.4f * u, 1.6f * u, 0.4f * u, 0, 0xFF9B3558u);
+    dRect(v, hx + 2.9f * u, my + 0.8f * u, 0.4f * u, 0.4f * u, 0, 0xFF9B3558u);
+    dRect(v, hx + 4.7f * u, my + 0.8f * u, 0.4f * u, 0.4f * u, 0, 0xFF9B3558u);
+  } else {
+    dRect(v, hx + 3.3f * u, my + 0.2f * u, 1.4f * u, 0.4f * u, 0, 0xFF9B3558u);
+  }
+  drawEmotionFx(v, hx + 4.0f * u, headTop - 2.0f * u, k, t, emo);
+}
+
 void drawFriend(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo,
                 bool talking) {
   const bool picture = st.character == 2 && anyPictureReady();
@@ -1460,6 +1671,7 @@ void drawFriend(CmdList &v, const Settings &st, float cx, float cy, float k, dou
     drawWings(v, cx, cy + torso * k, k, t, g_walking.load());
   }
   if (picture) drawPicture(v, st, cx, cy, k, t, emo, talking);
+  else if (st.character == 3) drawBlocky(v, st, cx, cy + gHop * k, k, t, emo, talking);
   else if (st.character == 0) drawGhost(v, cx, cy + gHop * k, k, t, emo, talking);
   else drawGirl(v, st, cx, cy + gHop * k, k, t, emo, talking);
 }
@@ -1653,6 +1865,7 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
 
   float fx = L.cx, fy = L.cy, fk = L.k;
   gHop = gSway = gSquash = 0.0f;
+  gGaitI = 0.0f;
   if (s.companion && s.mode == 1) {
     stepFlight(t);
     const double pt = g_pathT.load();
@@ -1707,7 +1920,7 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
       const float bw = std::min(maxW, static_cast<float>(longest) * bs * 0.55f + 24.0f);
       const float lh = bs * 1.3f;
       const float bh = static_cast<float>(lines.size()) * lh + 16.0f;
-      const float headTop = fy - (s.character == 2 ? 115.0f : girl ? 78.0f : 58.0f) * fk - 14.0f;
+      const float headTop = fy - (s.character == 2 ? 115.0f : s.character == 3 ? 62.0f : girl ? 78.0f : 58.0f) * fk - 14.0f;
       const float bx = std::clamp(fx - bw / 2, 8.0f, W - bw - 8.0f);
       const float by = std::max(8.0f, headTop - bh - 12.0f);
       dRect(v, bx - 2, by - 2, bw + 4, bh + 4, 16, fadeColor(th.border, alpha));
@@ -2580,15 +2793,15 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "companion") g_settings.companion = toBool(value, true);
     else if (key == "voicePitch") g_settings.voicePitch = std::clamp(toInt(value, 100), 50, 200);
     else if (key == "voiceRate") g_settings.voiceRate = std::clamp(toInt(value, 100), 50, 200);
-    else if (key == "character") g_settings.character = std::clamp(toInt(value, 1), 0, 2);
+    else if (key == "character") g_settings.character = std::clamp(toInt(value, 1), 0, 3);
     else if (key == "mode") g_settings.mode = std::clamp(toInt(value, 2), 0, 2);
     else if (key == "picKey") g_settings.picKey = toBool(value, true);
     else if (key == "closeMenu") g_settings.closeMenu = toBool(value, true);
     else if (key == "name") g_settings.name = trim(std::string(value)).substr(0, 20);
-    else if (key == "hairColor") g_settings.hairColor = std::clamp(toInt(value, 0), 0, 8);
+    else if (key == "hairColor") g_settings.hairColor = std::clamp(toInt(value, 0), 0, 9);
     else if (key == "hairStyle") g_settings.hairStyle = std::clamp(toInt(value, 0), 0, 4);
     else if (key == "eyeColor") g_settings.eyeColor = std::clamp(toInt(value, 0), 0, 5);
-    else if (key == "outfit") g_settings.outfit = std::clamp(toInt(value, 0), 0, 7);
+    else if (key == "outfit") g_settings.outfit = std::clamp(toInt(value, 0), 0, 8);
     else if (key == "accessory") g_settings.accessory = std::clamp(toInt(value, 0), 0, 5);
     else if (key == "pet") g_settings.pet = std::clamp(toInt(value, 1), 0, 3);
     else if (key == "theme") g_settings.theme = std::clamp(toInt(value, 0), 0, 4);
@@ -2613,6 +2826,33 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
       }
       for (int i = 0; i < 6 && !g_shuttingDown.load(); ++i) loadPictureFile(i, rb);
     });
+  }
+  if (key == "presetBlock") {
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_settings.character = 3;
+      g_settings.hairColor = 9;
+      g_settings.hairStyle = 4;
+      g_settings.eyeColor = 1;
+      g_settings.outfit = 8;
+      g_settings.accessory = 2;
+    }
+    saveSettings();
+    addDisplay(false, "Blocky look applied!");
+  }
+  if (key == "preset") {
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_settings.character = 1;
+      g_settings.hairColor = 9;
+      g_settings.hairStyle = 4;
+      g_settings.eyeColor = 1;
+      g_settings.outfit = 8;
+      g_settings.accessory = 2;
+      g_settings.pet = 0;
+    }
+    saveSettings();
+    addDisplay(false, "Doll look applied!");
   }
   if (key.size() == 8 && key.substr(0, 7) == "pickPic") {
     const int slot = std::clamp(key[7] - '0', 0, 5);
@@ -2801,7 +3041,9 @@ public:
             .defaultEnabled(false)
             .hideInHudEditor(true)
             .config("character", "Character", ConfigType::Radio,
-                    std::to_string(s.character), "Ghost,Chibi girl,My picture")
+                    std::to_string(s.character), "Ghost,Chibi girl,My picture,Blocky (game style)")
+            .config("preset", "Apply doll look (pastel maid, cat ears)", ConfigType::Button, "true")
+            .config("presetBlock", "Apply blocky game look (pastel maid)", ConfigType::Button, "true")
             .config("pickPic0", "Picture: normal (gallery)", ConfigType::Button, "true")
             .config("pickPic1", "Picture: happy", ConfigType::Button, "true")
             .config("pickPic2", "Picture: sad", ConfigType::Button, "true")
@@ -2818,7 +3060,7 @@ public:
                     "Twin buns,Twin tails,Long,Side ponytail,Wavy bob")
             .config("hairColor", "Hair colour", ConfigType::Radio,
                     std::to_string(s.hairColor),
-                    "Pink,Lavender,Mint,Sky,Brown,Black,Blonde,Red,Silver")
+                    "Pink,Lavender,Mint,Sky,Brown,Black,Blonde,Red,Silver,Pastel")
             .config("eyeColor", "Eye colour", ConfigType::Radio,
                     std::to_string(s.eyeColor), "Violet,Blue,Green,Pink,Brown,Gold")
             .config("outfit", "Outfit colour", ConfigType::Radio,
