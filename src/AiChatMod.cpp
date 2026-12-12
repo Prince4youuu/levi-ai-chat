@@ -23,6 +23,14 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_HDR
+#include <stb_image.h>
+
 #include <pl/Mod.hpp>
 #include <pl/Input.hpp>
 #include <pl/ModMenu.hpp>
@@ -59,12 +67,14 @@ struct Settings {
   bool companion = true; // show the ghost friend
   int voicePitch = 100;  // percent
   int voiceRate = 100;   // percent
-  int character = 1;     // 0 = ghost Boo, 1 = girl Mimi
+  int character = 1;     // 0 = ghost Boo, 1 = girl Mimi, 2 = my own picture
   bool closeMenu = true; // close the mod menu after Send
   std::string name;      // friend's name (empty = default)
   int hairColor = 0, hairStyle = 0, eyeColor = 0, outfit = 0;
   int accessory = 0, pet = 1, theme = 0;
   int friendX = 88, friendY = 40, friendSize = 100; // where she stands (percent)
+  bool follow = true;    // fly around the player like a bee
+  bool picKey = true;    // cut the background out of my picture
 };
 
 struct ChatLine {
@@ -285,7 +295,8 @@ void saveSettings() {
   f << "hairColor=" << s.hairColor << "\nhairStyle=" << s.hairStyle << "\neyeColor=" << s.eyeColor
     << "\noutfit=" << s.outfit << "\naccessory=" << s.accessory << "\npet=" << s.pet
     << "\ntheme=" << s.theme << "\nfriendX=" << s.friendX << "\nfriendY=" << s.friendY
-    << "\nfriendSize=" << s.friendSize << "\n";
+    << "\nfriendSize=" << s.friendSize << "\nfollow=" << (s.follow ? "true" : "false")
+    << "\npicKey=" << (s.picKey ? "true" : "false") << "\n";
 }
 
 void loadSettings() {
@@ -312,7 +323,9 @@ void loadSettings() {
     else if (k == "companion") s.companion = toBool(v, true);
     else if (k == "voicePitch") s.voicePitch = std::clamp(toInt(v, 100), 50, 200);
     else if (k == "voiceRate") s.voiceRate = std::clamp(toInt(v, 100), 50, 200);
-    else if (k == "character") s.character = std::clamp(toInt(v, 1), 0, 1);
+    else if (k == "character") s.character = std::clamp(toInt(v, 1), 0, 2);
+    else if (k == "follow") s.follow = toBool(v, true);
+    else if (k == "picKey") s.picKey = toBool(v, true);
     else if (k == "closeMenu") s.closeMenu = toBool(v, true);
     else if (k == "name") s.name = v;
     else if (k == "hairColor") s.hairColor = std::clamp(toInt(v, 0), 0, 8);
@@ -1074,9 +1087,290 @@ void drawGirl(CmdList &v, const Settings &st, float cx, float cy, float k, doubl
   dSparkle(v, cx + 72 * k, cy + 10 * k, 4 * k * (1.0f - tw), 0xAAFFFFFFu);
 }
 
+// ---------------------------------------------------------------------------
+// "My picture": load a PNG/JPG the player picks, cut the background out, draw it
+// ---------------------------------------------------------------------------
+
+uint32_t fadeColor(uint32_t c, float a);
+
+std::mutex g_picMutex;
+std::string g_picId;            // current registered image id
+std::atomic<bool> g_picReady{false};
+std::atomic<int> g_picW{0}, g_picH{0};
+std::atomic<int> g_picGen{0};
+
+std::string picFilePath() {
+  if (g_settingsPath.empty()) return {};
+  return (std::filesystem::path(g_settingsPath).parent_path() / "friend.img").string();
+}
+
+bool decodePicture(const std::vector<unsigned char> &bytes, bool removeBg) {
+  int w = 0, h = 0, comp = 0;
+  unsigned char *raw = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &comp, 4);
+  if (!raw) return false;
+  std::vector<unsigned char> px(raw, raw + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+  stbi_image_free(raw);
+
+  // shrink to at most 420 px on the long side (box filter)
+  const int maxEdge = 420;
+  if (std::max(w, h) > maxEdge) {
+    const float sc = static_cast<float>(maxEdge) / static_cast<float>(std::max(w, h));
+    const int nw = std::max(1, static_cast<int>(static_cast<float>(w) * sc));
+    const int nh = std::max(1, static_cast<int>(static_cast<float>(h) * sc));
+    std::vector<unsigned char> out(static_cast<size_t>(nw) * static_cast<size_t>(nh) * 4);
+    for (int y = 0; y < nh; ++y) {
+      const int y0 = y * h / nh, y1 = std::max(y0 + 1, (y + 1) * h / nh);
+      for (int x = 0; x < nw; ++x) {
+        const int x0 = x * w / nw, x1 = std::max(x0 + 1, (x + 1) * w / nw);
+        unsigned sum[4] = {0, 0, 0, 0};
+        unsigned n = 0;
+        for (int yy = y0; yy < y1; ++yy)
+          for (int xx = x0; xx < x1; ++xx) {
+            const unsigned char *p = &px[(static_cast<size_t>(yy) * static_cast<size_t>(w) + static_cast<size_t>(xx)) * 4];
+            for (int c = 0; c < 4; ++c) sum[c] += p[c];
+            ++n;
+          }
+        unsigned char *o = &out[(static_cast<size_t>(y) * static_cast<size_t>(nw) + static_cast<size_t>(x)) * 4];
+        for (int c = 0; c < 4; ++c) o[c] = static_cast<unsigned char>(sum[c] / n);
+      }
+    }
+    px.swap(out);
+    w = nw;
+    h = nh;
+  }
+
+  auto at = [&](int x, int y) { return &px[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4]; };
+
+  if (removeBg) {
+    // background colour = the four corners (only if they agree with each other)
+    const unsigned char *c4[4] = {at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)};
+    int mean[3] = {0, 0, 0};
+    for (auto *c : c4)
+      for (int i = 0; i < 3; ++i) mean[i] += c[i];
+    for (int &m : mean) m /= 4;
+    bool agree = true;
+    for (auto *c : c4) {
+      const int d = std::abs(c[0] - mean[0]) + std::abs(c[1] - mean[1]) + std::abs(c[2] - mean[2]);
+      if (d > 90) agree = false;
+    }
+    if (agree) {
+      auto dist = [&](const unsigned char *p) {
+        return std::abs(p[0] - mean[0]) + std::abs(p[1] - mean[1]) + std::abs(p[2] - mean[2]);
+      };
+      std::vector<unsigned char> seen(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+      std::vector<int> stack;
+      auto push = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= w || y >= h) return;
+        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+        if (seen[idx]) return;
+        if (dist(at(x, y)) > 70) return;
+        seen[idx] = 1;
+        stack.push_back(static_cast<int>(idx));
+      };
+      for (int x = 0; x < w; ++x) { push(x, 0); push(x, h - 1); }
+      for (int y = 0; y < h; ++y) { push(0, y); push(w - 1, y); }
+      while (!stack.empty()) {
+        const int idx = stack.back();
+        stack.pop_back();
+        const int x = idx % w, y = idx / w;
+        push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1);
+      }
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+          const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+          if (seen[idx]) {
+            at(x, y)[3] = 0;
+          } else {
+            bool edge = false;
+            for (int dy = -1; dy <= 1 && !edge; ++dy)
+              for (int dx = -1; dx <= 1; ++dx) {
+                const int nx = x + dx, ny = y + dy;
+                if (nx >= 0 && ny >= 0 && nx < w && ny < h &&
+                    seen[static_cast<size_t>(ny) * static_cast<size_t>(w) + static_cast<size_t>(nx)]) {
+                  edge = true;
+                  break;
+                }
+              }
+            if (edge && dist(at(x, y)) < 140) at(x, y)[3] = 120; // soften the cut edge
+          }
+        }
+    }
+  }
+
+  // crop empty margins
+  int minX = w, minY = h, maxX = -1, maxY = -1;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x)
+      if (at(x, y)[3] > 20) {
+        minX = std::min(minX, x); maxX = std::max(maxX, x);
+        minY = std::min(minY, y); maxY = std::max(maxY, y);
+      }
+  if (maxX < minX || maxY < minY) return false;
+  const int cw = maxX - minX + 1, ch = maxY - minY + 1;
+  std::vector<unsigned char> crop(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 4);
+  for (int y = 0; y < ch; ++y)
+    std::copy_n(at(minX, minY + y), static_cast<size_t>(cw) * 4, &crop[static_cast<size_t>(y) * static_cast<size_t>(cw) * 4]);
+
+  const int gen = ++g_picGen;
+  const std::string id = "ai_chat.friend." + std::to_string(gen);
+  if (!pl::modmenu::registerImage(id, crop, cw, ch)) return false;
+  {
+    std::lock_guard<std::mutex> lock(g_picMutex);
+    g_picId = id;
+  }
+  g_picW = cw;
+  g_picH = ch;
+  g_picReady = true;
+  return true;
+}
+
+bool loadPictureFile(bool removeBg) {
+  const std::string path = picFilePath();
+  if (path.empty()) return false;
+  std::ifstream f(path, std::ios::binary);
+  if (!f) return false;
+  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  if (bytes.empty()) return false;
+  return decodePicture(bytes, removeBg);
+}
+
+// ---------------------------------------------------------------------------
+// Bee mode: she flies in lazy loops around the player and drifts with the camera
+// ---------------------------------------------------------------------------
+
+std::atomic<double> g_pathT{0.0};
+std::atomic<double> g_lastDrawT{0.0};
+std::atomic<float> g_lookAccX{0.0f}, g_lookAccY{0.0f};
+std::atomic<float> g_offX{0.0f}, g_offY{0.0f};
+std::atomic<bool> g_walking{false};
+
+struct FlyPoint {
+  float x, y;
+};
+FlyPoint flyPoint(float W, float H, double pt, float offX, float offY) {
+  const float a = static_cast<float>(pt) * 0.62f;
+  const float r = 0.86f + 0.14f * std::sin(static_cast<float>(pt) * 0.37f);
+  const float cx0 = W * 0.5f, cy0 = H * 0.40f;
+  FlyPoint p;
+  p.x = cx0 + W * 0.21f * r * std::cos(a) + std::sin(static_cast<float>(pt) * 9.0f) * 3.0f + offX;
+  p.y = cy0 + H * 0.14f * r * std::sin(a) + std::sin(static_cast<float>(pt) * 1.9f) * H * 0.02f +
+        std::sin(static_cast<float>(pt) * 7.3f) * 4.0f + offY;
+  return p;
+}
+
+// Called every frame: advances the flight clock and eases the camera drift.
+void stepFlight(double t) {
+  double last = g_lastDrawT.exchange(t);
+  double dt = t - last;
+  if (dt < 0 || dt > 0.2) dt = 0.04;
+  g_pathT = g_pathT.load() + dt * (g_walking.load() ? 2.1 : 1.0);
+  float ax = g_lookAccX.load(), ay = g_lookAccY.load();
+  const float tx = std::clamp(-ax * 0.5f, -110.0f, 110.0f);
+  const float ty = std::clamp(-ay * 0.5f, -80.0f, 80.0f);
+  g_offX = g_offX.load() + (tx - g_offX.load()) * 0.14f;
+  g_offY = g_offY.load() + (ty - g_offY.load()) * 0.14f;
+  g_lookAccX = ax * 0.88f;
+  g_lookAccY = ay * 0.88f;
+}
+
+void drawWings(CmdList &v, float cx, float cy, float k, double t, bool fast) {
+  const float ft = static_cast<float>(t);
+  const float flap = 0.25f + 0.75f * std::fabs(std::sin(ft * (fast ? 30.0f : 20.0f)));
+  for (int side = -1; side <= 1; side += 2) {
+    const float sd = static_cast<float>(side);
+    const float ang = 0.15f + 0.65f * flap; // wing angle up from horizontal
+    for (int part = 0; part < 2; ++part) {
+      const float len = (part == 0 ? 70.0f : 48.0f) * k;
+      const float a = ang + (part == 0 ? 0.0f : -0.55f);
+      const float tx = cx + sd * (30 * k + std::cos(a) * len);
+      const float ty = cy - std::sin(a) * len * 0.9f;
+      for (int i = 1; i <= 4; ++i) {
+        const float f = static_cast<float>(i) / 4.0f;
+        dCircle(v, cx + sd * 30 * k + (tx - cx - sd * 30 * k) * f, cy + (ty - cy) * f,
+                (7.0f + 14.0f * f) * k * (part == 0 ? 1.0f : 0.8f), 0xB8F4FBFFu);
+      }
+    }
+  }
+}
+
+void drawFlightTrail(CmdList &v, float W, float H, double pt, float k, float offX, float offY) {
+  for (int i = 7; i >= 1; --i) {
+    const FlyPoint p = flyPoint(W, H, pt - static_cast<double>(i) * 0.05, offX, offY);
+    const float a = 1.0f - static_cast<float>(i) / 8.0f;
+    if (i % 2 == 0) dSparkle(v, p.x, p.y + 40 * k, (3.0f + 4.0f * a) * k, fadeColor(0xFFFFE680u, a * 0.8f));
+    else dCircle(v, p.x, p.y + 40 * k, (2.0f + 3.0f * a) * k, fadeColor(0xFFFFFFFFu, a * 0.6f));
+  }
+}
+
+void drawEmotionFx(CmdList &v, float cx, float topY, float k, double t, int emo) {
+  const float ft = static_cast<float>(t);
+  if (emo == EmoLove) {
+    const float r = std::fmod(ft * 28.0f, 60.0f);
+    dHeart(v, cx + 40 * k + std::sin(ft * 3.0f) * 6 * k, topY + 10 * k - r * k, 8 * k, 0xCCFF4F93u);
+    const float r2 = std::fmod(ft * 28.0f + 30.0f, 60.0f);
+    dHeart(v, cx - 42 * k + std::sin(ft * 3.0f + 2.0f) * 6 * k, topY + 10 * k - r2 * k, 6 * k, 0xAAFF86B6u);
+  }
+  if (emo == EmoHappy || emo == EmoLaugh) {
+    const float a = 0.6f + 0.4f * std::sin(ft * 6.0f);
+    dSparkle(v, cx - 50 * k, topY + 10 * k, 9 * k * a, 0xFFFFE680u);
+    dSparkle(v, cx + 52 * k, topY - 6 * k, 7 * k * (1.2f - a * 0.4f), 0xFFFFE680u);
+  }
+  if (emo == EmoSad) dCircle(v, cx + 24 * k, topY + 60 * k + std::fmod(ft * 16.0f, 30.0f) * k, 4 * k, 0xCC6EC8FFu);
+  if (emo == EmoScared) dCircle(v, cx + 40 * k, topY + 20 * k + std::fmod(ft * 10.0f, 12.0f) * k, 4 * k, 0xCC6EC8FFu);
+  if (emo == EmoSurprised) dText(v, cx + 44 * k, topY + 14 * k, 32 * k, 0xFFFFE680u, "!");
+  if (emo == EmoAngry) dText(v, cx + 40 * k, topY + 14 * k, 26 * k, 0xFFFF5050u, "#");
+  if (emo == EmoThinking) {
+    for (int i = 0; i < 3; ++i) {
+      const float ph = std::fmod(ft * 2.0f + static_cast<float>(i) * 0.33f, 1.0f);
+      dCircle(v, cx + (44 + 11 * static_cast<float>(i)) * k, topY + (14 - 9 * static_cast<float>(i)) * k,
+              (2.8f + 2.8f * (ph < 0.5f ? ph : 1.0f - ph) * 2.0f) * k, 0xDDFFFFFFu);
+    }
+  }
+}
+
+void drawPicture(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo,
+                 bool talking) {
+  std::string id;
+  {
+    std::lock_guard<std::mutex> lock(g_picMutex);
+    id = g_picId;
+  }
+  const float ft = static_cast<float>(t);
+  const float aspect = static_cast<float>(std::max(1, g_picW.load())) / static_cast<float>(std::max(1, g_picH.load()));
+  float h = 215.0f * k;
+  float w = h * aspect;
+  if (w > 260.0f * k) {
+    w = 260.0f * k;
+    h = w / aspect;
+  }
+  const bool excited = emo == EmoHappy || emo == EmoLaugh || emo == EmoLove;
+  const float hop = std::fabs(std::sin(ft * (excited ? 6.0f : 2.4f))) * (excited ? 9.0f : 4.0f) * k;
+  const float pulse = talking ? 0.045f * std::sin(ft * 17.0f) : 0.02f * std::sin(ft * 2.4f);
+  const float w2 = w * (1.0f + pulse), h2 = h * (1.0f - pulse);
+  const float bottom = cy + 119 * k - (st.follow ? 0.0f : 0.0f);
+  const float top = bottom - h2 - hop;
+  if (!st.follow) dRect(v, cx - w * 0.3f, bottom - 2 * k, w * 0.6f, 9 * k, 4.5f * k, 0x22000000u);
+  DrawCmd c;
+  c.type = DrawType::Image;
+  c.x = cx - w2 / 2;
+  c.y = top;
+  c.w = w2;
+  c.h = h2;
+  c.color = 0xFFFFFFFFu;
+  c.imageId = id;
+  v.push_back(std::move(c));
+  drawEmotionFx(v, cx, top, k, t, emo);
+}
+
 void drawFriend(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo,
                 bool talking) {
-  if (st.character == 0) drawGhost(v, cx, cy, k, t, emo, talking);
+  const bool picture = st.character == 2 && g_picReady.load();
+  if (st.follow) { // little translucent bee wings behind her back
+    const float torso = st.character == 0 ? 10.0f : st.character == 2 ? 30.0f : 36.0f;
+    drawWings(v, cx, cy + torso * k, k, t, g_walking.load());
+  }
+  if (picture) drawPicture(v, st, cx, cy, k, t, emo, talking);
+  else if (st.character == 0) drawGhost(v, cx, cy, k, t, emo, talking);
   else drawGirl(v, st, cx, cy, k, t, emo, talking);
 }
 
@@ -1133,6 +1427,7 @@ CompactLayout compactLayout(const Settings &s, float W, float H) {
   L.cy = std::clamp(H * static_cast<float>(s.friendY) / 100.0f, top + 8, H - below - 52);
   L.groundY = L.cy + below;
   L.friendHit = {L.cx - halfW, L.cy - top, halfW * 2, top + below + 6};
+  if (s.follow) L.friendHit = {0, 0, 0, 0}; // she flies; don't eat gameplay taps
   const float py = L.groundY + 10;
   L.pillChat = {L.cx - 72, py, 64, 30};
   L.pillHist = {L.cx + 2, py, 84, 30};
@@ -1266,8 +1561,19 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
   const int emo = currentEmotion(t);
   const bool girl = s.character != 0;
 
+  float fx = L.cx, fy = L.cy, fk = L.k;
+  if (s.companion && s.follow) {
+    stepFlight(t);
+    const double pt = g_pathT.load();
+    const float ox = g_offX.load(), oy = g_offY.load();
+    fk = 0.72f * (H / 720.0f) * static_cast<float>(s.friendSize) / 100.0f;
+    const FlyPoint p = flyPoint(W, H, pt, ox, oy);
+    fx = std::clamp(p.x, 40.0f, W - 40.0f);
+    fy = std::clamp(p.y, 90.0f * fk, H - 120.0f * fk);
+    drawFlightTrail(v, W, H, pt, fk, ox, oy);
+  }
   if (s.companion) {
-    drawFriend(v, s, L.cx, L.cy, L.k, t, emo, t < g_talkUntil.load());
+    drawFriend(v, s, fx, fy, fk, t, emo, t < g_talkUntil.load());
     drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
     drawButton(v, L.pillHist, th.border, 0xFFFFFFFFu, "History", 15);
 
@@ -1299,13 +1605,13 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
       const float bw = std::min(maxW, static_cast<float>(longest) * bs * 0.55f + 24.0f);
       const float lh = bs * 1.3f;
       const float bh = static_cast<float>(lines.size()) * lh + 16.0f;
-      const float headTop = L.cy - (girl ? 78.0f : 58.0f) * L.k - 14.0f;
-      const float bx = std::clamp(L.cx - bw / 2, 8.0f, W - bw - 8.0f);
+      const float headTop = fy - (s.character == 2 ? 100.0f : girl ? 78.0f : 58.0f) * fk - 14.0f;
+      const float bx = std::clamp(fx - bw / 2, 8.0f, W - bw - 8.0f);
       const float by = std::max(8.0f, headTop - bh - 12.0f);
       dRect(v, bx - 2, by - 2, bw + 4, bh + 4, 16, fadeColor(th.border, alpha));
       dRect(v, bx, by, bw, bh, 14, fadeColor(0xFFFFFFFFu, alpha));
-      const float tx = std::clamp(L.cx, bx + 20, bx + bw - 20);
-      dTri(v, tx - 9, by + bh - 1, tx + 9, by + bh - 1, L.cx, std::min(headTop + 4, by + bh + 16), fadeColor(0xFFFFFFFFu, alpha));
+      const float tx = std::clamp(fx, bx + 20, bx + bw - 20);
+      dTri(v, tx - 9, by + bh - 1, tx + 9, by + bh - 1, fx, std::min(headTop + 4, by + bh + 16), fadeColor(0xFFFFFFFFu, alpha));
       for (size_t i = 0; i < lines.size(); ++i)
         dText(v, bx + 12, by + 8 + bs * 0.95f + static_cast<float>(i) * lh, bs,
               fadeColor(0xFF4A3550u, alpha), lines[i]);
@@ -1606,7 +1912,7 @@ void shutdownTts() {
 
 std::string emotionRule(int character, const std::string &who) {
   return std::string(" You are also a cute, playful ") +
-         (character == 0 ? "ghost companion named " : "chibi girl companion named ") + who +
+         (character == 0 ? "ghost companion named " : character == 1 ? "chibi girl companion named " : "cute companion named ") + who +
          " with real feelings. Begin EVERY reply with exactly one emotion tag in square "
          "brackets, chosen from: [happy] [sad] [surprised] [angry] [love] [scared] "
          "[laugh] [shy], then your short reply.";
@@ -1926,7 +2232,46 @@ struct TouchTrack {
 };
 TouchTrack g_touch;
 
+bool onTouchInner(const pl::input::TouchEvent &e);
+
+struct LookPtr { bool on = false; float x = 0, y = 0; bool joystick = false; };
+LookPtr g_look[10];
+
+// Watches touches that go to the game (not consumed by us) so the bee can sway with the camera.
 bool onTouch(const pl::input::TouchEvent &e) {
+  if (g_shuttingDown.load() || !g_enabled.load()) return false;
+  const bool consumed = onTouchInner(e);
+  if (consumed || e.pointerId < 0 || e.pointerId >= 10) return consumed;
+  LookPtr &lp = g_look[e.pointerId];
+  pl::modmenu::HudSurfaceSize sz = pl::modmenu::getHudSurfaceSize();
+  const float W = sz.width < 200.0f ? 1280.0f : sz.width;
+  const float H = sz.height < 200.0f ? 720.0f : sz.height;
+  if (e.action == 0 || e.action == 5) {
+    lp.on = true;
+    lp.x = e.x;
+    lp.y = e.y;
+    lp.joystick = e.x < W * 0.4f && e.y > H * 0.35f;
+    if (lp.joystick) g_walking = true;
+  } else if (e.action == 2 && lp.on) {
+    if (!lp.joystick) {
+      g_lookAccX = g_lookAccX.load() + (e.x - lp.x);
+      g_lookAccY = g_lookAccY.load() + (e.y - lp.y);
+    }
+    lp.x = e.x;
+    lp.y = e.y;
+  } else if (e.action == 1 || e.action == 6 || e.action == 3) {
+    if (lp.on && lp.joystick) {
+      bool any = false;
+      lp.on = false;
+      for (auto &o : g_look) any = any || (o.on && o.joystick);
+      g_walking = any;
+    }
+    lp.on = false;
+  }
+  return false;
+}
+
+bool onTouchInner(const pl::input::TouchEvent &e) {
   if (g_shuttingDown.load() || !g_enabled.load()) return false;
   const int act = e.action;
   const bool isDown = act == 0 || act == 5;
@@ -2118,7 +2463,9 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "companion") g_settings.companion = toBool(value, true);
     else if (key == "voicePitch") g_settings.voicePitch = std::clamp(toInt(value, 100), 50, 200);
     else if (key == "voiceRate") g_settings.voiceRate = std::clamp(toInt(value, 100), 50, 200);
-    else if (key == "character") g_settings.character = std::clamp(toInt(value, 1), 0, 1);
+    else if (key == "character") g_settings.character = std::clamp(toInt(value, 1), 0, 2);
+    else if (key == "follow") g_settings.follow = toBool(value, true);
+    else if (key == "picKey") g_settings.picKey = toBool(value, true);
     else if (key == "closeMenu") g_settings.closeMenu = toBool(value, true);
     else if (key == "name") g_settings.name = trim(std::string(value)).substr(0, 20);
     else if (key == "hairColor") g_settings.hairColor = std::clamp(toInt(value, 0), 0, 8);
@@ -2139,6 +2486,58 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     }
   }
 
+  if (key == "picKey" && g_picReady.load()) {
+    std::lock_guard<std::mutex> wl(g_mutex);
+    g_workers.emplace_back([]() {
+      bool rb;
+      {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        rb = g_settings.picKey;
+      }
+      if (!g_shuttingDown.load()) loadPictureFile(rb);
+    });
+  }
+  if (key == "pickPic") {
+    pl::input::openDocument("image/*", [](const pl::input::DocumentResult &r) {
+      if (!r.success) {
+        addDisplay(false, "Picture not picked.");
+        return;
+      }
+      std::vector<unsigned char> bytes;
+      {
+        std::ifstream f(r.path, std::ios::binary); // file is deleted after this callback, read now
+        if (f) bytes.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      }
+      if (bytes.empty() || bytes.size() > 16u * 1024u * 1024u) {
+        addDisplay(false, "Couldn't read that picture. Use a PNG or JPG under 16 MB.");
+        return;
+      }
+      const std::string dst = picFilePath();
+      if (!dst.empty()) {
+        std::ofstream o(dst, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+      }
+      std::lock_guard<std::mutex> wl(g_mutex);
+      g_workers.emplace_back([bytes = std::move(bytes)]() {
+        bool rb;
+        {
+          std::lock_guard<std::mutex> lock(g_mutex);
+          rb = g_settings.picKey;
+        }
+        if (g_shuttingDown.load()) return;
+        if (decodePicture(bytes, rb)) {
+          {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_settings.character = 2;
+          }
+          saveSettings();
+          addDisplay(false, "Picture loaded! She looks like your picture now.");
+        } else {
+          addDisplay(false, "Couldn't read that picture. Use a PNG or JPG (not WebP).");
+        }
+      });
+    });
+  }
   if (key == "send") {
     if (toBool(value, true)) startSend();
     return;
@@ -2166,6 +2565,17 @@ public:
     }
     g_settingsPath = (context.dataDir() / "settings.txt").string();
     loadSettings();
+    {
+      std::lock_guard<std::mutex> wl(g_mutex);
+      g_workers.emplace_back([]() {
+        bool rb;
+        {
+          std::lock_guard<std::mutex> lock(g_mutex);
+          rb = g_settings.picKey;
+        }
+        loadPictureFile(rb);
+      });
+    }
 
     Settings s;
     {
@@ -2273,7 +2683,12 @@ public:
             .defaultEnabled(false)
             .hideInHudEditor(true)
             .config("character", "Character", ConfigType::Radio,
-                    std::to_string(s.character), "Ghost,Chibi girl")
+                    std::to_string(s.character), "Ghost,Chibi girl,My picture")
+            .config("pickPic", "Choose my picture (gallery)", ConfigType::Button, "true")
+            .config("picKey", "Remove picture background", ConfigType::Toggle,
+                    s.picKey ? "true" : "false")
+            .config("follow", "Fly around me like a bee", ConfigType::Toggle,
+                    s.follow ? "true" : "false")
             .config("name", "Name (blank = default)", ConfigType::Text, s.name)
             .config("hairStyle", "Hair style", ConfigType::Radio,
                     std::to_string(s.hairStyle),
