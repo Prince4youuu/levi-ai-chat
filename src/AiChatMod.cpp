@@ -56,8 +56,12 @@ constexpr const char *kStyleId = "ai_chat.style";       // look of your friend +
 // ---------------------------------------------------------------------------
 
 struct Settings {
-  int provider = 0; // 0 = Claude, 1 = ChatGPT, 2 = Groq (free), 3 = Gemini (free)
+  int provider = 0; // 0 Claude, 1 ChatGPT, 2 Groq, 3 Gemini, 4 OpenRouter, 5 Cerebras, 6 Mistral
   std::string apiKey;
+  std::string voiceKey; // free Groq key used only for the mic (speech to text)
+  bool autoReact = false; // friend watches the screen and reacts by herself
+  int reactEvery = 40;    // seconds between checks
+  int opacity = 70;     // chat box opacity %
   std::string model; // empty = default for the provider
   std::string persona =
       "You are a fun, friendly Minecraft buddy chatting with a player inside "
@@ -96,6 +100,9 @@ std::vector<std::pair<std::string, std::string>> g_convo; // role, text (API)
 std::string g_status;                              // "Thinking..." etc.
 std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_busy{false};
+double g_reactBackoff = 0.0;
+std::atomic<bool> g_lookKeep{false}, g_listening{false}, g_micStop{false}, g_voiceTurn{false};
+float gUiAlpha = 1.0f;
 std::atomic<bool> g_shuttingDown{false};
 JavaVM *g_vm = nullptr;
 std::string g_settingsPath;
@@ -284,6 +291,10 @@ void saveSettings() {
   if (!f) return;
   f << "provider=" << s.provider << "\n";
   f << "apiKey=" << encodeLine(s.apiKey) << "\n";
+  f << "voiceKey=" << encodeLine(s.voiceKey) << "\n";
+  f << "opacity=" << s.opacity << "\n";
+  f << "autoReact=" << (s.autoReact ? 1 : 0) << "\n";
+  f << "reactEvery=" << s.reactEvery << "\n";
   f << "model=" << encodeLine(s.model) << "\n";
   f << "persona=" << encodeLine(s.persona) << "\n";
   f << "textSize=" << s.textSize << "\n";
@@ -317,8 +328,12 @@ void loadSettings() {
     if (eq == std::string::npos) continue;
     const std::string k = line.substr(0, eq);
     const std::string v = decodeLine(line.substr(eq + 1));
-    if (k == "provider") s.provider = std::clamp(toInt(v, 0), 0, 3);
+    if (k == "provider") s.provider = std::clamp(toInt(v, 0), 0, 6);
     else if (k == "apiKey") s.apiKey = v;
+    else if (k == "voiceKey") s.voiceKey = v;
+    else if (k == "autoReact") s.autoReact = toInt(v, 0) != 0;
+    else if (k == "reactEvery") s.reactEvery = std::clamp(toInt(v, 40), 15, 180);
+    else if (k == "opacity") s.opacity = std::clamp(toInt(v, 70), 10, 100);
     else if (k == "model") s.model = v;
     else if (k == "persona" && !v.empty()) s.persona = v;
     else if (k == "textSize") s.textSize = std::clamp(toInt(v, 16), 10, 32);
@@ -557,7 +572,8 @@ using DrawType = pl::modmenu::DrawCommandType;
 using CmdList = std::vector<DrawCmd>;
 
 enum Emotion { EmoIdle = 0, EmoHappy, EmoSad, EmoSurprised, EmoAngry, EmoLove,
-               EmoScared, EmoLaugh, EmoShy, EmoThinking };
+               EmoScared, EmoLaugh, EmoShy, EmoThinking, EmoWink, EmoSleepy, EmoExcited, EmoSmug, EmoCry,
+               EmoPout };
 
 std::atomic<bool> g_screenOpen{false};
 std::atomic<bool> g_barOpen{false};   // small typing bar on the game screen
@@ -634,7 +650,25 @@ const char *emotionName(int e) {
   case EmoLaugh: return "laughing";
   case EmoShy: return "shy";
   case EmoThinking: return "thinking...";
+  case EmoWink: return "winking";
+  case EmoSleepy: return "sleepy";
+  case EmoExcited: return "excited";
+  case EmoSmug: return "smug";
+  case EmoCry: return "crying";
+  case EmoPout: return "pouting";
   default: return "chilling";
+  }
+}
+
+// the older ghost/girl drawings know ten feelings; map the new ones onto them
+int legacyEmo(int e) {
+  switch (e) {
+  case EmoWink: case EmoSmug: return EmoHappy;
+  case EmoExcited: return EmoLaugh;
+  case EmoCry: return EmoSad;
+  case EmoPout: return EmoAngry;
+  case EmoSleepy: return EmoIdle;
+  default: return e;
   }
 }
 
@@ -647,6 +681,7 @@ int currentEmotion(double t) {
 float gGait = 0.0f, gGaitI = 0.0f; // walk cycle phase / strength (draw thread only)
 
 void drawGhost(CmdList &v, float cx, float cy, float k, double t, int emo, bool talking) {
+  emo = legacyEmo(emo);
   const uint32_t kDark = 0xFF2B2B45u;
   const uint32_t kMouth = 0xFF8A2D4Fu;
   const float ft = static_cast<float>(t);
@@ -844,6 +879,7 @@ void drawPet(CmdList &v, int pet, float px, float py, float k, double t) {
 
 void drawGirl(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo,
               bool talking) {
+  emo = legacyEmo(emo);
   const HairPal hp = kHair[std::clamp(st.hairColor, 0, 9)];
   const HairPal op = kOutfit[std::clamp(st.outfit, 0, 8)];
   const uint32_t kIris = kEyes[std::clamp(st.eyeColor, 0, 5)];
@@ -1281,7 +1317,9 @@ bool anyPictureReady() {
 int pictureSlotFor(int emo) {
   int want = 0;
   switch (emo) {
-  case EmoHappy: case EmoLaugh: case EmoLove: want = 1; break;
+  case EmoHappy: case EmoLaugh: case EmoLove: case EmoExcited: case EmoWink: want = 1; break;
+  case EmoCry: want = 4; break;
+  case EmoPout: want = 5; break;
   case EmoSad: want = 2; break;
   case EmoAngry: want = 3; break;
   case EmoScared: want = 4; break;
@@ -1532,142 +1570,324 @@ void drawBlocky(CmdList &v, const Settings &st, float cx, float cy, float k, dou
   const HairPal hp = kHair[std::clamp(st.hairColor, 0, 9)];
   const HairPal op = kOutfit[std::clamp(st.outfit, 0, 8)];
   const uint32_t iris = kEyes[std::clamp(st.eyeColor, 0, 5)];
-  const uint32_t skin = 0xFFFFDCC8u, dark = 0xFF3A2A4Eu, pink = 0xFFFF8FB0u, white = 0xFFFFFFFFu;
+  const uint32_t skin = 0xFFFFE0CCu, ink = 0xFF3A2A4Eu, pink = 0xFFFF8FB0u, white = 0xFFFFFFFFu;
+  const uint32_t browC = shadeCol(hp.dark, 0.62f), mouthC = 0xFF8E2F4Eu;
   const float ft = static_cast<float>(t);
-  const float u = 5.6f * k;
+  const float u = 6.2f * k;
   const float feet = cy + 119.0f * k;
-  const float legLen = 9.0f * u, legTop = feet - legLen;
-  const float bodyTop = legTop - 12.0f * u;
-  const float headTop = bodyTop - 8.0f * u;
-  const bool excited = emo == EmoHappy || emo == EmoLaugh || emo == EmoLove;
-  const float hx = cx - 4.0f * u + std::sin(ft * 1.7f) * 0.25f * u;
-  const uint32_t stocking = 0xFFF4EEFFu, shoe = shadeCol(op.dark, 0.95f);
+  const float legLen = 8.0f * u, legTop = feet - legLen;
+  const float bodyTop = legTop - 8.0f * u;
+  const bool happyish = emo == EmoHappy || emo == EmoLaugh || emo == EmoExcited || emo == EmoLove || emo == EmoWink;
+
+  // whole-head motion that belongs to a feeling
+  float shake = 0.0f, nod = 0.0f, tilt = 0.0f;
+  if (emo == EmoAngry || emo == EmoPout) shake = std::sin(ft * 40.0f) * 0.14f * u;
+  if (emo == EmoScared) shake = std::sin(ft * 48.0f) * 0.22f * u;
+  if (emo == EmoSleepy) nod = (0.9f + 0.7f * std::sin(ft * 1.1f)) * u;
+  if (emo == EmoSmug || emo == EmoShy) tilt = 0.5f * u;
+  if (emo == EmoThinking) tilt = -0.4f * u;
+  if (emo == EmoCry) shake = std::sin(ft * 22.0f) * 0.12f * u;
+  const float hx = cx - 5.0f * u + std::sin(ft * 1.7f) * 0.22f * u + shake + tilt;
+  const float hy = bodyTop - 9.0f * u + nod + std::sin(ft * 2.6f) * 0.12f * u;
 
   dRect(v, cx - 7 * u, feet - 0.5f * u, 14 * u, 2.2f * u, 1.1f * u, 0x33000000u);
 
-  // hair behind head and shoulders
-  dBox(v, hx - 0.8f * u, headTop + 1.0f * u, 9.6f * u, 12.0f * u, 3.0f * u, hp.dark);
+  // cat tail (behind everything)
+  if (st.accessory == 2) {
+    const float swayAmp = happyish ? 0.75f : (emo == EmoSad || emo == EmoCry) ? 0.08f : 0.4f;
+    const float swayRate = happyish ? 6.0f : 2.4f;
+    P2 pt{cx + 3.4f * u, bodyTop + 6.0f * u};
+    float ang = (emo == EmoSad || emo == EmoCry) ? 1.7f : 0.95f; // from straight up, towards the right
+    if (emo == EmoAngry || emo == EmoPout) ang = 0.35f;
+    for (int i = 0; i < 4; ++i) {
+      ang += std::sin(ft * swayRate - static_cast<float>(i) * 0.7f) * swayAmp * 0.3f;
+      const P2 nx{pt.x + std::sin(ang) * 2.6f * u, pt.y - std::cos(ang) * 2.6f * u};
+      dLimb(v, pt, nx, 1.9f * u - static_cast<float>(i) * 0.15f * u, 1.7f * u, 0.0f, 1.0f, i == 3 ? white : hp.dark);
+      pt = nx;
+    }
+  }
 
-  // legs (swing along the walk cycle)
+  // hair behind the head and shoulders
+  dBox(v, hx - 0.9f * u, hy + 1.0f * u, 11.8f * u, 12.5f * u, 3.0f * u, hp.dark);
+
+  // legs
   const float sw = std::sin(gGait) * gGaitI * 0.85f;
+  const uint32_t stocking = 0xFFF6F0FFu, shoe = shadeCol(op.dark, 0.95f);
   for (int side = 0; side < 2; ++side) {
     const float sgn = side == 0 ? 1.0f : -1.0f;
     const float th = sw * sgn;
-    const P2 pv{cx + (side == 0 ? -2.2f : 2.2f) * u, legTop};
+    const P2 pv{cx + (side == 0 ? -1.9f : 1.9f) * u, legTop};
     const P2 ft2{pv.x - std::sin(th) * legLen * 0.5f, pv.y + std::cos(th) * legLen + std::sin(th) * legLen * 0.35f -
-                 std::max(0.0f, std::sin(th)) * 1.2f * u};
-    dLimb(v, pv, ft2, 3.4f * u, 3.4f * u, 0.0f, 0.68f, stocking);
-    dLimb(v, pv, ft2, 3.6f * u, 3.8f * u, 0.68f, 1.0f, shoe);
+                 std::max(0.0f, std::sin(th)) * 1.1f * u};
+    dLimb(v, pv, ft2, 3.0f * u, 3.0f * u, 0.0f, 0.66f, stocking);
+    dLimb(v, pv, ft2, 3.3f * u, 3.5f * u, 0.66f, 1.0f, shoe);
   }
 
-  // body: bodice + skirt
-  dBox(v, cx - 4.0f * u, bodyTop, 8.0f * u, 8.0f * u, 4.0f * u, op.main);
-  dBox(v, cx - 5.0f * u, bodyTop + 8.0f * u, 10.0f * u, 4.2f * u, 5.0f * u, op.dark);
-  if (st.outfit == 8) { // apron, bow, frills
-    dRect(v, cx - 2.5f * u, bodyTop + 1.5f * u, 5.0f * u, 9.0f * u, 0, white);
-    dRect(v, cx - 2.5f * u, bodyTop + 3.2f * u, 5.0f * u, 0.5f * u, 0, 0xFFE9D9F5u);
-    dRect(v, cx - 2.0f * u, bodyTop + 0.1f * u, 4.0f * u, 1.6f * u, 0, pink);
-    dRect(v, cx - 0.5f * u, bodyTop + 0.4f * u, 1.0f * u, 1.0f * u, 0, shadeCol(pink, 0.8f));
+  // body
+  dBox(v, cx - 3.5f * u, bodyTop, 7.0f * u, 5.2f * u, 3.6f * u, op.main);
+  dBox(v, cx - 4.6f * u, bodyTop + 5.0f * u, 9.2f * u, 3.4f * u, 4.6f * u, op.dark);
+  if (st.outfit == 8) {
+    dRect(v, cx - 2.2f * u, bodyTop + 1.2f * u, 4.4f * u, 6.6f * u, 0, white);
+    dRect(v, cx - 1.9f * u, bodyTop + 0.0f * u, 3.8f * u, 1.5f * u, 0, pink);
+    dRect(v, cx - 0.45f * u, bodyTop + 0.3f * u, 0.9f * u, 0.9f * u, 0, shadeCol(pink, 0.8f));
     for (int i = 0; i < 5; ++i)
-      dRect(v, cx - 5.0f * u + static_cast<float>(i) * 2.0f * u, bodyTop + 11.6f * u, 1.7f * u, 1.0f * u, 0, white);
+      dRect(v, cx - 4.6f * u + static_cast<float>(i) * 1.85f * u, bodyTop + 7.5f * u, 1.6f * u, 0.9f * u, 0, white);
   }
 
-  // arms
-  const float len = 9.0f * u;
+  // arms: pose depends on the feeling
+  const float aLen = 7.0f * u;
   for (int side = 0; side < 2; ++side) {
-    const float sgn = side == 0 ? -1.0f : 1.0f; // left arm swings opposite to the left leg
-    const P2 pv{cx + (side == 0 ? -5.3f : 5.3f) * u, bodyTop + 1.0f * u};
-    P2 ft2;
-    if (side == 1 && excited) { // wave
+    const float sgn = side == 0 ? -1.0f : 1.0f;
+    const P2 pv{cx + (side == 0 ? -4.6f : 4.6f) * u, bodyTop + 0.8f * u};
+    P2 foot;
+    const float th = sw * sgn * 1.1f;
+    foot = {pv.x - std::sin(th) * aLen * 0.5f + (side == 0 ? -0.3f : 0.3f) * u, pv.y + std::cos(th) * aLen + std::sin(th) * aLen * 0.35f};
+    if (emo == EmoExcited) {
+      const float phi = 2.55f + 0.4f * std::sin(ft * 14.0f + static_cast<float>(side) * 1.6f);
+      foot = {pv.x + (side == 0 ? -1.0f : 1.0f) * std::sin(phi) * aLen, pv.y - std::cos(phi) * aLen * -1.0f};
+    } else if ((emo == EmoHappy || emo == EmoLaugh || emo == EmoWink) && side == 1) {
       const float phi = 2.5f + 0.45f * std::sin(ft * 11.0f);
-      ft2 = {pv.x + std::sin(phi) * len, pv.y - std::cos(phi) * len * -1.0f};
-    } else {
-      const float th = sw * sgn * 1.1f;
-      ft2 = {pv.x - std::sin(th) * len * 0.5f + (side == 0 ? -0.3f : 0.3f) * u,
-             pv.y + std::cos(th) * len + std::sin(th) * len * 0.35f};
+      foot = {pv.x + std::sin(phi) * aLen, pv.y - std::cos(phi) * aLen * -1.0f};
+    } else if (emo == EmoLove || emo == EmoShy) {
+      foot = {hx + (side == 0 ? 1.6f : 8.4f) * u, hy + 7.6f * u};
+    } else if (emo == EmoCry) {
+      foot = {hx + (side == 0 ? 2.6f : 7.4f) * u, hy + 6.2f * u + std::sin(ft * 22.0f) * 0.2f * u};
+    } else if (emo == EmoScared) {
+      foot = {hx + (side == 0 ? 3.3f : 6.7f) * u, hy + 9.2f * u};
+    } else if (emo == EmoThinking && side == 1) {
+      foot = {hx + 6.2f * u, hy + 9.4f * u};
+    } else if (emo == EmoSmug) {
+      foot = {pv.x + (side == 0 ? -2.6f : 2.6f) * u, pv.y + 3.6f * u}; // hands on hips
+    } else if (emo == EmoAngry || emo == EmoPout) {
+      foot = {pv.x + (side == 0 ? -1.6f : 1.6f) * u, pv.y + aLen * 0.92f};
     }
-    dLimb(v, pv, ft2, 2.8f * u, 3.0f * u, 0.0f, 0.38f, op.main);
-    dLimb(v, pv, ft2, 2.6f * u, 3.0f * u, 0.38f, 0.85f, skin);
-    dLimb(v, pv, ft2, 2.9f * u, 3.2f * u, 0.85f, 1.0f, white);
+    dLimb(v, pv, foot, 2.6f * u, 2.8f * u, 0.0f, 0.4f, op.main);
+    dLimb(v, pv, foot, 2.4f * u, 2.8f * u, 0.4f, 0.86f, skin);
+    dLimb(v, pv, foot, 2.7f * u, 3.0f * u, 0.86f, 1.0f, white);
   }
 
-  // head
-  dBox(v, hx, headTop, 8.0f * u, 8.0f * u, 8.0f * u, skin);
-  // hair cap, side locks, bangs
-  dBox(v, hx - 0.25f * u, headTop - 0.35f * u, 8.5f * u, 2.6f * u, 8.6f * u, hp.main);
-  dRect(v, hx - 0.25f * u, headTop + 2.0f * u, 1.5f * u, 5.5f * u, 0, hp.main);
-  dRect(v, hx + 6.8f * u, headTop + 2.0f * u, 1.5f * u, 5.5f * u, 0, hp.main);
-  dQuad(v, {hx + 8.0f * u, headTop + 2.0f * u}, {hx + 12.0f * u, headTop - 0.8f * u},
-        {hx + 12.0f * u, headTop + 4.7f * u}, {hx + 8.0f * u, headTop + 7.5f * u}, shadeCol(hp.main, 0.75f));
-  dRect(v, hx + 1.2f * u, headTop + 2.2f * u, 2.0f * u, 1.7f * u, 0, hp.main);
-  dRect(v, hx + 3.6f * u, headTop + 2.2f * u, 1.6f * u, 1.1f * u, 0, hp.main);
-  dRect(v, hx + 5.2f * u, headTop + 2.2f * u, 1.7f * u, 1.9f * u, 0, hp.main);
-  // pastel streak on the fringe for a figurine feel
-  dRect(v, hx + 1.2f * u, headTop + 2.2f * u, 2.0f * u, 0.5f * u, 0, shadeCol(hp.dark, 1.05f));
-  if (st.outfit == 8) { // maid headband
-    for (int i = 0; i < 8; ++i) dRect(v, hx + static_cast<float>(i) * 1.0f * u, headTop - 0.9f * u, 1.0f * u, 1.0f * u, 0, white);
-    dRect(v, hx - 0.6f * u, headTop + 1.6f * u, 1.0f * u, 1.0f * u, 0, 0xFF9ED8D0u);
-    dRect(v, hx + 7.6f * u, headTop + 1.6f * u, 1.0f * u, 1.0f * u, 0, 0xFF9ED8D0u);
+  // head with a soft outline so she pops against the game
+  dBox(v, hx - 0.3f * u, hy - 0.3f * u, 10.6f * u, 10.6f * u, 9.4f * u, shadeCol(op.dark, 0.8f));
+  dBox(v, hx, hy, 10.0f * u, 10.0f * u, 9.0f * u, skin);
+
+  // hair cap, locks, bangs, ahoge
+  dBox(v, hx - 0.3f * u, hy - 0.4f * u, 10.6f * u, 3.2f * u, 9.6f * u, hp.main);
+  dRect(v, hx - 0.3f * u, hy + 2.4f * u, 1.7f * u, 6.4f * u, 0, hp.main);
+  dRect(v, hx + 8.6f * u, hy + 2.4f * u, 1.7f * u, 6.4f * u, 0, hp.main);
+  dQuad(v, {hx + 10.0f * u, hy + 2.4f * u}, {hx + 14.5f * u, hy - 0.75f * u}, {hx + 14.5f * u, hy + 5.6f * u},
+        {hx + 10.0f * u, hy + 8.8f * u}, shadeCol(hp.main, 0.75f));
+  const float bangSway = std::sin(ft * 1.9f) * 0.12f * u;
+  dRect(v, hx + 1.3f * u, hy + 2.6f * u, 2.6f * u, 2.1f * u + bangSway, 0, hp.main);
+  dRect(v, hx + 4.2f * u, hy + 2.6f * u, 1.7f * u, 1.3f * u, 0, hp.main);
+  dRect(v, hx + 6.2f * u, hy + 2.6f * u, 2.5f * u, 2.4f * u - bangSway, 0, hp.main);
+  dRect(v, hx + 1.3f * u, hy + 2.6f * u, 2.6f * u, 0.5f * u, 0, shadeCol(hp.dark, 1.08f)); // pastel streak
+  dRect(v, hx + 6.2f * u, hy + 2.6f * u, 2.5f * u, 0.5f * u, 0, shadeCol(hp.dark, 1.08f));
+  { // ahoge
+    const P2 a0{hx + 5.0f * u, hy - 0.3f * u}, a1{hx + 5.8f * u + std::sin(ft * 3.0f) * 0.4f * u, hy - 2.7f * u};
+    dLimb(v, a0, a1, 0.9f * u, 0.9f * u, 0.0f, 1.0f, hp.main);
   }
-  if (st.accessory == 2) { // cat ears
-    dBox(v, hx + 0.3f * u, headTop - 2.4f * u, 2.0f * u, 2.0f * u, 1.2f * u, hp.dark);
-    dBox(v, hx + 5.7f * u, headTop - 2.4f * u, 2.0f * u, 2.0f * u, 1.2f * u, hp.dark);
-    dRect(v, hx + 0.9f * u, headTop - 1.7f * u, 0.9f * u, 1.1f * u, 0, 0xFFFFB6D1u);
-    dRect(v, hx + 6.3f * u, headTop - 1.7f * u, 0.9f * u, 1.1f * u, 0, 0xFFFFB6D1u);
-  } else if (st.accessory == 0) { // bow
-    dRect(v, hx + 5.6f * u, headTop + 0.1f * u, 2.4f * u, 1.8f * u, 0, 0xFFFF5C8Au);
+  if (st.outfit == 8) { // maid headband + mint hair clips
+    for (int i = 0; i < 10; ++i) dRect(v, hx + static_cast<float>(i) * 1.0f * u, hy - 1.0f * u, 1.0f * u, 1.0f * u, 0, white);
+    dRect(v, hx - 0.7f * u, hy + 2.0f * u, 1.2f * u, 1.2f * u, 0, 0xFF9ED8D0u);
+    dRect(v, hx + 9.5f * u, hy + 2.0f * u, 1.2f * u, 1.2f * u, 0, 0xFF9ED8D0u);
+  }
+  if (st.accessory == 2) { // cat ears that twitch
+    const float flick = std::fmod(ft + 1.0f, 4.6f) < 0.35f ? -std::fabs(std::sin(ft * 30.0f)) * 0.7f * u : 0.0f;
+    const float perk = (emo == EmoSurprised || emo == EmoExcited) ? -0.7f * u : (emo == EmoSad || emo == EmoCry || emo == EmoScared) ? 0.7f * u : 0.0f;
+    dBox(v, hx + 0.2f * u, hy - 2.8f * u + flick + perk, 2.8f * u, 2.8f * u, 1.4f * u, hp.dark);
+    dBox(v, hx + 7.0f * u, hy - 2.8f * u + perk, 2.8f * u, 2.8f * u, 1.4f * u, hp.dark);
+    dRect(v, hx + 0.9f * u, hy - 2.0f * u + flick + perk, 1.4f * u, 1.7f * u, 0, 0xFFFFB6D1u);
+    dRect(v, hx + 7.7f * u, hy - 2.0f * u + perk, 1.4f * u, 1.7f * u, 0, 0xFFFFB6D1u);
+  } else if (st.accessory == 0) {
+    dRect(v, hx + 7.0f * u, hy + 0.1f * u, 3.0f * u, 2.2f * u, 0, 0xFFFF5C8Au);
+    dRect(v, hx + 8.2f * u, hy + 0.7f * u, 0.9f * u, 0.9f * u, 0, 0xFFD6336Cu);
   }
 
-  // face
-  const float ey = headTop + 4.0f * u;
+  // ---------------- face ----------------
+  const float ey = hy + 4.1f * u;
+  const float gazeT = ft * 0.6f;
+  float gx = std::sin(gazeT) * 0.22f * u, gy = 0.0f;
+  if (emo == EmoThinking) { gx = 0.45f * u; gy = -0.5f * u; }
+  if (emo == EmoShy) { gx = -0.45f * u; gy = 0.45f * u; }
+  if (emo == EmoSad) gy = 0.3f * u;
   const bool blink = std::fmod(ft + 1.3f, 3.6f) < 0.13f;
+  auto eyeFull = [&](float ex, float w, float h, float lid, float shrinkPupil) {
+    dRect(v, ex - 0.18f * u, ey - 0.18f * u, w + 0.36f * u, h + 0.36f * u, 0.6f * u, ink);
+    dRect(v, ex, ey, w, h, 0.45f * u, white);
+    dRect(v, ex + 0.12f * u + gx, ey + 0.22f * u + gy, w - 0.24f * u, h - 0.28f * u, 0.5f * u, shadeCol(iris, 0.78f));
+    dRect(v, ex + 0.12f * u + gx, ey + h * 0.5f + gy, w - 0.24f * u, h * 0.5f - 0.06f * u, 0.5f * u, iris);
+    const float pw = 1.0f * u * shrinkPupil;
+    dRect(v, ex + w / 2 - pw / 2 + gx, ey + h * 0.3f + gy, pw, 1.4f * u * shrinkPupil, 0.4f * u, ink);
+    dCircle(v, ex + 0.75f * u + gx * 0.6f, ey + 0.8f * u, 0.55f * u, white);
+    dCircle(v, ex + w - 0.7f * u + gx * 0.4f, ey + h - 0.8f * u, 0.3f * u, white);
+    dRect(v, ex - 0.25f * u, ey - 0.25f * u, w + 0.5f * u, 0.5f * u, 0, ink);
+    if (lid > 0.0f) {
+      dRect(v, ex - 0.2f * u, ey - 0.2f * u, w + 0.4f * u, lid * h, 0, skin);
+      dRect(v, ex - 0.25f * u, ey + lid * h - 0.2f * u, w + 0.5f * u, 0.4f * u, 0, ink);
+    }
+  };
+  auto eyeArcUp = [&](float ex, float w) { // ^ ^ happy eye
+    dLine(v, ex - 0.1f * u, ey + 1.8f * u, ex + w / 2, ey + 0.5f * u, 0.55f * u, ink);
+    dLine(v, ex + w / 2, ey + 0.5f * u, ex + w + 0.1f * u, ey + 1.8f * u, 0.55f * u, ink);
+  };
+  auto eyeClosedLine = [&](float ex, float w) { dRect(v, ex - 0.1f * u, ey + 1.5f * u, w + 0.2f * u, 0.5f * u, 0.25f * u, ink); };
   for (int side = 0; side < 2; ++side) {
-    const float ex = hx + (side == 0 ? 1.4f : 5.1f) * u, cxE = ex + 0.75f * u;
-    const float sgn = side == 0 ? 1.0f : -1.0f;
-    auto eye = [&](float w, float h) {
-      dRect(v, ex - 0.1f * u, ey - 0.35f * u, w + 0.2f * u, 0.45f * u, 0, dark);
-      dRect(v, ex, ey, w, h, 0, white);
-      dRect(v, ex + w * 0.15f, ey + h * 0.1f, w * 0.7f, h * 0.9f, 0, iris);
-      dRect(v, ex + w * 0.25f, ey + h * 0.2f, w * 0.3f, h * 0.3f, 0, white);
-    };
-    if (blink && emo != EmoHappy && emo != EmoLaugh && emo != EmoLove) {
-      dRect(v, ex, ey + 1.0f * u, 1.7f * u, 0.4f * u, 0, dark);
+    const float ex = hx + (side == 0 ? 1.5f : 6.1f) * u, w = 2.4f * u, h = 3.0f * u;
+    const bool left = side == 0;
+    if (blink && !(happyish && emo != EmoWink) && emo != EmoCry && emo != EmoSleepy) {
+      eyeClosedLine(ex, w);
     } else if (emo == EmoHappy || emo == EmoLaugh) {
-      dLine(v, ex - 0.1f * u, ey + 1.5f * u, cxE, ey + 0.4f * u, 0.5f * u, dark);
-      dLine(v, cxE, ey + 0.4f * u, ex + 1.8f * u, ey + 1.5f * u, 0.5f * u, dark);
+      eyeArcUp(ex, w);
+    } else if (emo == EmoWink) {
+      if (left) eyeArcUp(ex, w); else eyeFull(ex, w, h, 0.0f, 1.0f);
+    } else if (emo == EmoExcited) {
+      dRect(v, ex - 0.18f * u, ey - 0.18f * u, w + 0.36f * u, h + 0.36f * u, 0.6f * u, ink);
+      dRect(v, ex, ey, w, h, 0.45f * u, shadeCol(iris, 0.8f));
+      dSparkle(v, ex + w / 2, ey + h / 2, 1.5f * u * (0.85f + 0.2f * std::sin(ft * 9.0f + static_cast<float>(side))), white);
     } else if (emo == EmoLove) {
-      dHeart(v, cxE, ey + 0.9f * u, 1.0f * u * (1.0f + 0.12f * std::sin(ft * 8.0f)), 0xFFFF4F93u);
-    } else if (emo == EmoSurprised || emo == EmoScared) {
-      eye(1.7f, 2.3f);
-    } else if (emo == EmoSad) {
-      eye(1.5f, 1.9f);
-      dLine(v, ex - 0.1f * u, ey - 1.1f * u - sgn * 0.1f * u, ex + 1.7f * u, ey - 1.6f * u * sgn * -0.0f - 0.6f * u + sgn * 0.5f * u, 0.4f * u, dark);
-      dRect(v, ex + 0.6f * u, ey + 2.2f * u + std::fmod(ft * 2.0f, 1.0f) * u, 0.5f * u, 0.8f * u, 0, 0xFF8FD3FFu);
-    } else if (emo == EmoAngry) {
-      eye(1.5f, 1.8f);
-      dLine(v, ex - 0.2f * u, ey - 0.9f * u - sgn * 0.5f * u, ex + 1.8f * u, ey - 0.9f * u + sgn * 0.5f * u, 0.5f * u, dark);
+      dHeart(v, ex + w / 2, ey + h / 2 + 0.1f * u, 1.35f * u * (1.0f + 0.14f * std::sin(ft * 8.0f)), 0xFFFF4F93u);
+    } else if (emo == EmoCry) {
+      dLine(v, ex - 0.1f * u, ey + 0.8f * u, ex + w + 0.1f * u, ey + 1.9f * u * (left ? 1.0f : 1.0f), 0.5f * u, ink);
+      dLine(v, ex + w + 0.1f * u, ey + 0.8f * u, ex - 0.1f * u, ey + 1.9f * u, 0.5f * u, ink);
+      const float drop = std::fmod(ft * 2.2f + static_cast<float>(side) * 0.5f, 1.0f);
+      dRect(v, ex + w / 2 - 0.35f * u, ey + 2.2f * u, 0.7f * u, (2.6f + 2.0f * drop) * u, 0.35f * u, 0xCC7FD0FFu);
+      dCircle(v, ex + w / 2, ey + (5.0f + 1.5f * drop) * u, 0.45f * u, 0xCC7FD0FFu);
+    } else if (emo == EmoSleepy) {
+      const float lidv = 0.62f + 0.3f * std::sin(ft * 1.1f);
+      eyeFull(ex, w, h, std::clamp(lidv, 0.3f, 0.95f), 1.0f);
+    } else if (emo == EmoSmug) {
+      eyeFull(ex, w, h, 0.42f, 1.0f);
+    } else if (emo == EmoScared) {
+      dRect(v, ex - 0.1f * u, ey - 0.1f * u, w + 0.2f * u, h + 0.2f * u, 0.5f * u, ink);
+      dRect(v, ex, ey, w, h, 0.4f * u, white);
+      dRect(v, ex + w / 2 - 0.4f * u, ey + h / 2 - 0.4f * u, 0.8f * u, 0.8f * u, 0.4f * u, ink);
+    } else if (emo == EmoSurprised) {
+      eyeFull(ex - 0.2f * u, w + 0.4f * u, h + 0.6f * u, 0.0f, 0.6f);
+    } else if (emo == EmoPout || emo == EmoAngry) {
+      eyeFull(ex, w, h * 0.85f, 0.0f, 1.0f);
     } else {
-      eye(1.5f, 2.0f);
+      eyeFull(ex, w, h, 0.0f, 1.0f);
+    }
+    // eyebrows
+    const float bx0 = hx + (left ? 1.2f : 6.0f) * u, bx1 = bx0 + 2.8f * u;
+    float inner = 0.0f, outer = 0.0f, lift = 0.0f; // y offsets in u (negative = up)
+    const bool innerRight = left;
+    if (emo == EmoAngry || emo == EmoPout) { inner = 0.7f; outer = -0.5f; }
+    else if (emo == EmoSad || emo == EmoCry || emo == EmoScared) { inner = -0.7f; outer = 0.5f; }
+    else if (emo == EmoSurprised) lift = -0.8f;
+    else if (emo == EmoSmug) { if (left) lift = 0.15f; else { lift = -0.6f; outer = -0.2f; } }
+    else if (emo == EmoThinking) { if (!left) lift = -0.8f; }
+    else if (emo == EmoSleepy) lift = 0.5f;
+    else if (emo == EmoShy) { inner = -0.3f; outer = 0.2f; }
+    const float yi = ey - 1.1f * u + (inner + lift) * u, yo = ey - 1.1f * u + (outer + lift) * u;
+    dLine(v, innerRight ? bx0 : bx1, innerRight ? yo : yo, innerRight ? bx1 : bx0, yi, 0.45f * u, browC);
+  }
+  // cheeks
+  float blushA = 0.55f;
+  uint32_t blushC = 0xFFFF8FB0u;
+  if (emo == EmoShy || emo == EmoLove || emo == EmoWink) blushA = 0.95f;
+  if (emo == EmoAngry) { blushC = 0xFFFF5050u; blushA = 0.8f; }
+  if (emo == EmoScared) { blushC = 0xFF9ED8FFu; blushA = 0.7f; }
+  dRect(v, hx + 0.7f * u, ey + 3.3f * u, 2.2f * u, 1.0f * u, 0.5f * u, fadeColor(blushC, blushA));
+  dRect(v, hx + 7.1f * u, ey + 3.3f * u, 2.2f * u, 1.0f * u, 0.5f * u, fadeColor(blushC, blushA));
+  if (emo == EmoShy || emo == EmoLove) {
+    for (int i = 0; i < 3; ++i) {
+      dLine(v, hx + (0.9f + i * 0.7f) * u, ey + 3.4f * u, hx + (1.2f + i * 0.7f) * u, ey + 4.2f * u, 0.18f * u, fadeColor(0xFFFF5C84u, 0.9f));
+      dLine(v, hx + (7.3f + i * 0.7f) * u, ey + 3.4f * u, hx + (7.6f + i * 0.7f) * u, ey + 4.2f * u, 0.18f * u, fadeColor(0xFFFF5C84u, 0.9f));
     }
   }
-  uint32_t blush = emo == EmoAngry ? 0xAAFF5050u : (emo == EmoShy || emo == EmoLove) ? 0xCCFF6F94u : 0x88FF8FB0u;
-  dRect(v, hx + 0.7f * u, ey + 2.1f * u, 1.7f * u, 0.8f * u, 0, blush);
-  dRect(v, hx + 5.6f * u, ey + 2.1f * u, 1.7f * u, 0.8f * u, 0, blush);
-  const float my = headTop + 6.5f * u;
+  // mouth
+  const float mx = hx + 5.0f * u, my = hy + 7.6f * u;
   const bool open = talking && std::sin(ft * 17.0f) > -0.2f;
-  if (open || emo == EmoLaugh || emo == EmoHappy) {
-    dRect(v, hx + 3.0f * u, my, 2.0f * u, 1.1f * u, 0, 0xFF8E2F4Eu);
-    dRect(v, hx + 3.3f * u, my + 0.5f * u, 1.4f * u, 0.6f * u, 0, pink);
-  } else if (emo == EmoSurprised || emo == EmoScared) {
-    dRect(v, hx + 3.4f * u, my, 1.2f * u, 1.2f * u, 0, 0xFF8E2F4Eu);
+  auto mouthOpen = [&](float w, float h) {
+    dRect(v, mx - w / 2, my, w, h, std::min(w, h) * 0.45f, mouthC);
+    dRect(v, mx - w * 0.3f, my + h * 0.55f, w * 0.6f, h * 0.45f, h * 0.2f, pink);
+  };
+  if (open) {
+    mouthOpen(2.0f * u, (0.8f + 0.9f * std::fabs(std::sin(ft * 17.0f))) * u);
+  } else if (emo == EmoLaugh) {
+    mouthOpen(3.6f * u, 2.1f * u);
+  } else if (emo == EmoExcited) {
+    mouthOpen(3.2f * u, 2.3f * u);
+  } else if (emo == EmoHappy) {
+    mouthOpen(2.6f * u, 1.4f * u);
+  } else if (emo == EmoLove) {
+    mouthOpen(1.6f * u, 1.2f * u);
+  } else if (emo == EmoWink) {
+    dLine(v, mx - 1.3f * u, my, mx, my + 0.6f * u, 0.4f * u, mouthC);
+    dLine(v, mx, my + 0.6f * u, mx + 1.3f * u, my, 0.4f * u, mouthC);
+    dRect(v, mx + 0.1f * u, my + 0.5f * u, 1.2f * u, 1.4f * u, 0.5f * u, pink); // tongue out
+  } else if (emo == EmoCry) {
+    mouthOpen(2.8f * u, 1.7f * u + 0.3f * u * std::sin(ft * 20.0f));
   } else if (emo == EmoSad) {
-    dRect(v, hx + 3.2f * u, my + 0.4f * u, 1.6f * u, 0.4f * u, 0, 0xFF9B3558u);
-    dRect(v, hx + 2.9f * u, my + 0.8f * u, 0.4f * u, 0.4f * u, 0, 0xFF9B3558u);
-    dRect(v, hx + 4.7f * u, my + 0.8f * u, 0.4f * u, 0.4f * u, 0, 0xFF9B3558u);
-  } else {
-    dRect(v, hx + 3.3f * u, my + 0.2f * u, 1.4f * u, 0.4f * u, 0, 0xFF9B3558u);
+    dLine(v, mx - 1.2f * u, my + 0.9f * u, mx, my + 0.2f * u, 0.4f * u, mouthC);
+    dLine(v, mx, my + 0.2f * u, mx + 1.2f * u, my + 0.9f * u, 0.4f * u, mouthC);
+  } else if (emo == EmoAngry) {
+    dRect(v, mx - 1.4f * u, my + 0.1f * u, 2.8f * u, 0.9f * u, 0.2f * u, mouthC);
+    dTri(v, mx - 1.2f * u, my + 0.1f * u, mx - 0.4f * u, my + 0.1f * u, mx - 0.8f * u, my + 0.8f * u, white);
+    dTri(v, mx + 0.4f * u, my + 0.1f * u, mx + 1.2f * u, my + 0.1f * u, mx + 0.8f * u, my + 0.8f * u, white);
+  } else if (emo == EmoPout) {
+    dRect(v, mx - 0.7f * u, my + 0.3f * u, 1.4f * u, 0.45f * u, 0.2f * u, mouthC);
+    for (int sd = 0; sd < 2; ++sd) {
+      const float pxc = hx + (sd == 0 ? 1.3f : 8.7f) * u;
+      dCircle(v, pxc, my + 0.1f * u, 1.45f * u, 0x55FFB6C8u);
+    }
+  } else if (emo == EmoSurprised) {
+    dRect(v, mx - 0.7f * u, my, 1.4f * u, 1.7f * u, 0.7f * u, mouthC);
+  } else if (emo == EmoScared) {
+    for (int i = 0; i < 4; ++i)
+      dLine(v, mx - 1.4f * u + static_cast<float>(i) * 0.7f * u, my + (i % 2 ? 0.5f : 0.0f) * u,
+            mx - 0.7f * u + static_cast<float>(i) * 0.7f * u, my + (i % 2 ? 0.0f : 0.5f) * u, 0.3f * u, mouthC);
+  } else if (emo == EmoSmug) {
+    dLine(v, mx - 1.3f * u, my + 0.5f * u, mx + 1.5f * u, my - 0.1f * u, 0.4f * u, mouthC);
+    dLine(v, mx + 1.5f * u, my - 0.1f * u, mx + 1.9f * u, my - 0.5f * u, 0.3f * u, mouthC);
+  } else if (emo == EmoSleepy) {
+    const float bubble = 0.5f + 0.5f * std::sin(ft * 1.1f);
+    dRect(v, mx - 0.5f * u, my + 0.1f * u, 1.0f * u, 0.8f * u, 0.4f * u, mouthC);
+    dCircle(v, mx + 1.3f * u, my + 0.2f * u, (0.4f + 1.2f * bubble) * u, 0x77CFEFFFu);
+  } else if (emo == EmoShy) {
+    for (int i = 0; i < 3; ++i)
+      dLine(v, mx - 1.2f * u + static_cast<float>(i) * 0.8f * u, my + (i % 2 ? 0.4f : 0.0f) * u,
+            mx - 0.4f * u + static_cast<float>(i) * 0.8f * u, my + (i % 2 ? 0.0f : 0.4f) * u, 0.3f * u, mouthC);
+  } else if (emo == EmoThinking) {
+    dRect(v, mx + 0.4f * u, my + 0.1f * u, 1.0f * u, 0.9f * u, 0.45f * u, mouthC);
+  } else { // idle: tiny cat mouth ":3"
+    dLine(v, mx - 1.2f * u, my + 0.1f * u, mx - 0.6f * u, my + 0.7f * u, 0.32f * u, mouthC);
+    dLine(v, mx - 0.6f * u, my + 0.7f * u, mx, my + 0.1f * u, 0.32f * u, mouthC);
+    dLine(v, mx, my + 0.1f * u, mx + 0.6f * u, my + 0.7f * u, 0.32f * u, mouthC);
+    dLine(v, mx + 0.6f * u, my + 0.7f * u, mx + 1.2f * u, my + 0.1f * u, 0.32f * u, mouthC);
   }
-  drawEmotionFx(v, hx + 4.0f * u, headTop - 2.0f * u, k, t, emo);
+
+  // feeling props
+  if (emo == EmoAngry || emo == EmoPout) { // anger vein
+    const float vx = hx + 8.2f * u, vy = hy + 0.6f * u, sc = 0.55f * u * (1.0f + 0.15f * std::sin(ft * 14.0f));
+    for (int i = 0; i < 2; ++i) {
+      const float sgn = i == 0 ? 1.0f : -1.0f;
+      dLine(v, vx + sgn * sc, vy, vx + sgn * sc * 2.0f, vy, 0.35f * u, 0xFFFF3B3Bu);
+      dLine(v, vx, vy + sgn * sc, vx, vy + sgn * sc * 2.0f, 0.35f * u, 0xFFFF3B3Bu);
+    }
+  }
+  if (emo == EmoScared || emo == EmoShy || emo == EmoThinking) { // sweat drop
+    const float sy = hy + 1.5f * u + std::fmod(ft * 1.2f, 1.0f) * 1.0f * u;
+    dCircle(v, hx + 9.6f * u, sy + 0.8f * u, 0.55f * u, 0xDD7FD0FFu);
+    dTri(v, hx + 9.1f * u, sy + 0.7f * u, hx + 10.1f * u, sy + 0.7f * u, hx + 9.6f * u, sy - 0.6f * u, 0xDD7FD0FFu);
+  }
+  if (emo == EmoScared) { // shiver lines
+    for (int i = 0; i < 3; ++i) dLine(v, hx + (2.0f + i * 2.5f) * u, hy + 1.2f * u, hx + (2.0f + i * 2.5f) * u, hy + 2.2f * u, 0.25f * u, 0xAA7FA8FFu);
+  }
+  if (emo == EmoSleepy) { // floating Z z z
+    for (int i = 0; i < 3; ++i) {
+      const float ph = std::fmod(ft * 0.7f + static_cast<float>(i) * 0.33f, 1.0f);
+      dText(v, hx + (10.5f + i * 0.9f) * u, hy + (1.0f - ph * 4.5f) * u, (0.9f + 0.5f * static_cast<float>(i)) * u * 1.6f,
+            fadeColor(0xFFFFFFFFu, 1.0f - ph), i == 1 ? "Z" : "z");
+    }
+  }
+  if (emo == EmoExcited || emo == EmoWink || emo == EmoSmug) {
+    const float a = 0.6f + 0.4f * std::sin(ft * 7.0f);
+    dSparkle(v, hx - 1.4f * u, hy + 1.0f * u, 1.1f * u * a, 0xFFFFE680u);
+    dSparkle(v, hx + 11.6f * u, hy + 3.0f * u, 0.9f * u * (1.3f - a * 0.5f), 0xFFFFE680u);
+  }
+  drawEmotionFx(v, hx + 5.0f * u, hy - 3.0f * u, k, t, emo);
 }
 
 void drawFriend(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo,
@@ -1929,7 +2149,7 @@ void autoCorrectLastWord() {
 }
 
 struct CompactLayout {
-  Rect bar, barSend, barClose, friendHit, pillChat, pillHist, pillLook, chip[3];
+  Rect bar, barSend, barClose, friendHit, pillChat, pillHist, pillLook, pillMic, chip[3];
   float cx, cy, k, groundY;
 };
 CompactLayout compactLayout(const Settings &s, float W, float H) {
@@ -1949,7 +2169,8 @@ CompactLayout compactLayout(const Settings &s, float W, float H) {
   L.pillChat = {L.cx - 72, py, 64, 30};
   L.pillHist = {L.cx + 2, py, 84, 30};
   L.pillHist.x = L.cx + 2;
-  L.pillLook = {L.cx - 72, py + 36, 158, 30};
+  L.pillLook = {L.cx - 128, py + 36, 150, 30};
+  L.pillMic = {L.cx + 28, py + 36, 100, 30};
   const float bw = std::min(W * 0.74f, 860.0f);
   L.bar = {(W - bw) / 2, std::max(8.0f, H * 0.04f), bw, 56};
   L.barClose = {L.bar.x + L.bar.w - 56, L.bar.y + 8, 48, 40};
@@ -1974,7 +2195,7 @@ std::string tailFit(const std::string &text, size_t fit) {
 }
 
 void drawButton(CmdList &v, const Rect &r, uint32_t bg, uint32_t fg, const std::string &label, float size) {
-  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 16.0f), bg);
+  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 16.0f), fadeColor(bg, 0.45f + 0.55f * gUiAlpha));
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, fg, label, -2.0f);
 }
 
@@ -1982,7 +2203,10 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
                     const std::string &status, float W, float H, double t) {
   const ScreenLayout L = screenLayout(W, H);
   const float px = L.panel.x, py = L.panel.y, pw = L.panel.w, ph = L.panel.h;
-  const Theme &th = kThemes[std::clamp(s.theme, 0, 4)];
+  Theme th = kThemes[std::clamp(s.theme, 0, 4)];
+  th.bg = fadeColor(th.bg, gUiAlpha); th.title = fadeColor(th.title, gUiAlpha); th.area = fadeColor(th.area, gUiAlpha);
+  th.bubAI = fadeColor(th.bubAI, gUiAlpha); th.bubUser = fadeColor(th.bubUser, gUiAlpha);
+  th.input = fadeColor(th.input, gUiAlpha); th.border = fadeColor(th.border, 0.4f + 0.6f * gUiAlpha);
   const std::string who = charNameOf(s);
   dRect(v, px - 2, py - 2, pw + 4, ph + 4, 20, th.border);
   dRect(v, px, py, pw, ph, 18, th.bg);
@@ -2079,7 +2303,10 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
 void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
                  const std::string &status, float W, float H, double t) {
   const CompactLayout L = compactLayout(s, W, H);
-  const Theme &th = kThemes[std::clamp(s.theme, 0, 4)];
+  Theme th = kThemes[std::clamp(s.theme, 0, 4)];
+  th.input = fadeColor(th.input, gUiAlpha);
+  const uint32_t rawBorder = th.border;
+  th.border = fadeColor(th.border, 0.4f + 0.6f * gUiAlpha);
   const int emo = currentEmotion(t);
   const bool girl = s.character != 0;
 
@@ -2111,13 +2338,17 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
     drawFriend(v, s, fx, fy, fk, t, emo, t < g_talkUntil.load());
     drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
     drawButton(v, L.pillHist, th.border, 0xFFFFFFFFu, "History", 15);
-    drawButton(v, L.pillLook, hasAttachment() ? 0xFF3DBE7Au : th.border, 0xFFFFFFFFu,
-               g_looking.load() ? "Looking..." : (hasAttachment() ? "Screen: ON (tap=off)" : "Look at screen"), 14);
+    drawButton(v, L.pillLook, g_lookKeep.load() ? 0xFF3DBE7Au : th.border, 0xFFFFFFFFu,
+               g_looking.load() ? "Looking..." : (g_lookKeep.load() ? "Screen ON (tap=off)" : "Look at screen"), 14);
+    drawButton(v, L.pillMic, g_listening.load() ? 0xFFE5484Du : th.accent, 0xFFFFFFFFu,
+               g_listening.load() ? "Stop" : "Mic", 15);
 
     // speech bubble above her head
     std::string text;
     float alpha = 1.0f;
-    if (!status.empty()) {
+    if (g_listening.load()) {
+      text = "Listening... speak now (tap Mic to stop)";
+    } else if (!status.empty()) {
       const int n = static_cast<int>(std::fmod(t * 2.5, 3.0)) + 1;
       text = std::string(static_cast<size_t>(n), '.');
     } else if (t < g_bubbleUntil.load()) {
@@ -2145,10 +2376,10 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
       const float headTop = fy - (s.character == 2 ? 115.0f : s.character == 3 ? 62.0f : girl ? 78.0f : 58.0f) * fk - 14.0f;
       const float bx = std::clamp(fx - bw / 2, 8.0f, W - bw - 8.0f);
       const float by = std::max(8.0f, headTop - bh - 12.0f);
-      dRect(v, bx - 2, by - 2, bw + 4, bh + 4, 16, fadeColor(th.border, alpha));
-      dRect(v, bx, by, bw, bh, 14, fadeColor(0xFFFFFFFFu, alpha));
+      dRect(v, bx - 2, by - 2, bw + 4, bh + 4, 16, fadeColor(rawBorder, alpha * (0.4f + 0.6f * gUiAlpha)));
+      dRect(v, bx, by, bw, bh, 14, fadeColor(0xFFFFFFFFu, alpha * gUiAlpha));
       const float tx = std::clamp(fx, bx + 20, bx + bw - 20);
-      dTri(v, tx - 9, by + bh - 1, tx + 9, by + bh - 1, fx, std::min(headTop + 4, by + bh + 16), fadeColor(0xFFFFFFFFu, alpha));
+      dTri(v, tx - 9, by + bh - 1, tx + 9, by + bh - 1, fx, std::min(headTop + 4, by + bh + 16), fadeColor(0xFFFFFFFFu, alpha * gUiAlpha));
       for (size_t i = 0; i < lines.size(); ++i)
         dText(v, bx + 12, by + 8 + bs * 0.95f + static_cast<float>(i) * lh, bs,
               fadeColor(0xFF4A3550u, alpha), lines[i]);
@@ -2161,7 +2392,7 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
       std::lock_guard<std::mutex> lock(g_mutex);
       pending = g_pendingMessage;
     }
-    dRect(v, L.bar.x - 2, L.bar.y - 2, L.bar.w + 4, L.bar.h + 4, 20, th.accent);
+    dRect(v, L.bar.x - 2, L.bar.y - 2, L.bar.w + 4, L.bar.h + 4, 20, fadeColor(th.accent, 0.4f + 0.6f * gUiAlpha));
     dRect(v, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 18, th.input);
     const size_t fit = static_cast<size_t>(std::max(8.0f, (L.barSend.x - L.bar.x - 30) / 10.0f));
     if (pending.empty()) {
@@ -2193,6 +2424,7 @@ void refreshHud() {
     display = g_display;
     status = g_status;
   }
+  gUiAlpha = static_cast<float>(std::clamp(s.opacity, 10, 100)) / 100.0f;
 
   if (!g_enabled.load() || g_hideHud.load()) {
     pl::modmenu::submitDrawCommands(kModuleId, {});
@@ -2459,7 +2691,7 @@ std::string emotionRule(int character, const std::string &who) {
          (character == 0 ? "ghost companion named " : character == 1 ? "chibi girl companion named " : "cute companion named ") + who +
          " with real feelings. Begin EVERY reply with exactly one emotion tag in square "
          "brackets, chosen from: [happy] [sad] [surprised] [angry] [love] [scared] "
-         "[laugh] [shy], then your short reply.";
+         "[laugh] [shy] [wink] [sleepy] [excited] [smug] [cry] [pout], then your short reply.";
 }
 
 int parseEmotion(std::string &reply) {
@@ -2479,6 +2711,12 @@ int parseEmotion(std::string &reply) {
       else if (tag == "scared") emo = EmoScared;
       else if (tag == "laugh") emo = EmoLaugh;
       else if (tag == "shy") emo = EmoShy;
+      else if (tag == "wink") emo = EmoWink;
+      else if (tag == "sleepy") emo = EmoSleepy;
+      else if (tag == "excited") emo = EmoExcited;
+      else if (tag == "smug") emo = EmoSmug;
+      else if (tag == "cry") emo = EmoCry;
+      else if (tag == "pout") emo = EmoPout;
       if (emo >= 0 || tag.size() <= 10) {
         reply = trim(reply.substr(end + 1));
         if (emo < 0) emo = EmoHappy;
@@ -2566,7 +2804,7 @@ bool installSwapHook() {
   return g_swapHook.installed();
 }
 
-void captureScreenWorker() {
+void captureScreenWorker(bool quiet) {
   if (g_looking.exchange(true)) return;
   setStatus("Looking at your screen...");
   bool ok = false;
@@ -2588,7 +2826,7 @@ void captureScreenWorker() {
     }
   }
   setStatus("");
-  if (!g_shuttingDown.load())
+  if (!g_shuttingDown.load() && !quiet)
     addDisplay(false, ok ? "Got it, I can see your screen! Now ask me about it."
                          : "I couldn't grab the game screen on this device. Turn off the live-look "
                            "option and use a gallery screenshot instead.");
@@ -2627,26 +2865,33 @@ void attachFromGallery() {
   });
 }
 
-void askAi(const std::string &userText) {
+void askAi(const std::string &userText, bool react = false) {
   Settings s;
   std::vector<std::pair<std::string, std::string>> convo;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     s = g_settings;
-    g_convo.emplace_back("user", userText);
+    if (!react) g_convo.emplace_back("user", userText);
     if (g_convo.size() > 16) g_convo.erase(g_convo.begin(), g_convo.end() - 16);
     // The API needs the conversation to start with a user turn.
     while (!g_convo.empty() && g_convo.front().first != "user") g_convo.erase(g_convo.begin());
     convo = g_convo;
+    if (react) convo = {{"user", userText}};
+  }
+  if (!react && g_lookKeep.load() && s.lookLive) {
+    captureScreenWorker(true); // fresh screenshot for every message
+    setStatus("AI is thinking...");
   }
   std::string image;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    image.swap(g_attachB64); // used for this message only
+    if (!react && g_lookKeep.load()) image = g_attachB64; // Look stays ON for every message until switched off
+    else image.swap(g_attachB64);                // otherwise used for this message only
   }
-  if (!image.empty() && s.provider == 2) {
+  if (react && (image.empty() || s.provider == 2 || s.provider == 5)) return;
+  if (!image.empty() && (s.provider == 2 || s.provider == 5)) {
     setStatus("");
-    addDisplay(false, "[Groq can't look at pictures. Switch the provider to Gemini (free) or Claude "
+    addDisplay(false, "[This provider can't look at pictures. Switch the provider to Gemini (free) or Claude "
                       "in AI Chat settings, then press Look again.]");
     g_convo.pop_back();
     return;
@@ -2657,6 +2902,9 @@ void askAi(const std::string &userText) {
   if (s.provider == 1) defaultModel = kDefaultOpenAiModel;
   else if (s.provider == 2) defaultModel = kDefaultGroqModel;
   else if (s.provider == 3) defaultModel = kDefaultGeminiModel;
+  else if (s.provider == 4) defaultModel = "openrouter/free";
+  else if (s.provider == 5) defaultModel = "gpt-oss-120b";
+  else if (s.provider == 6) defaultModel = "mistral-small-latest";
   std::string model = trim(s.model);
   // A model name from another provider (e.g. "gemini-..." while on Groq) can never work.
   auto lower = [](std::string v) {
@@ -2667,7 +2915,9 @@ void askAi(const std::string &userText) {
     const std::string m = lower(model);
     const bool foreign = (s.provider != 3 && m.rfind("gemini", 0) == 0) ||
                          (s.provider != 0 && m.rfind("claude", 0) == 0) ||
-                         (s.provider == 2 && m.rfind("gpt-", 0) == 0);
+                         (s.provider != 1 && m.rfind("gpt-", 0) == 0 && m.rfind("gpt-oss", 0) != 0) ||
+                         (s.provider == 5 && m.find('/') != std::string::npos) ||
+                         (s.provider == 6 && (m.find('/') != std::string::npos || m.rfind("gpt", 0) == 0));
     if (model.empty() || foreign) model = defaultModel;
   }
 
@@ -2675,6 +2925,11 @@ void askAi(const std::string &userText) {
   std::vector<std::pair<std::string, std::string>> headers;
   const std::string key = trim(s.apiKey);
   const std::string system = s.persona + emotionRule(s.character, charNameOf(s)) +
+      (react ? std::string(" You are secretly watching the player's Minecraft screen like a friend sitting next to them. "
+          "React to what is happening right now (a chat message from another player, winning, losing, dying, taking damage, "
+          "a mob, a build, loot, a funny moment) with ONE short natural sentence in your own style and an emotion tag. "
+          "Do not describe the screen. If nothing interesting is happening, reply exactly [none].")
+        : std::string()) +
       (image.empty() ? std::string() : std::string(" The player attached a screenshot of their Minecraft screen. Answer about what you can see in it, in at most three short sentences."));
 
   if (claude) {
@@ -2688,6 +2943,9 @@ void askAi(const std::string &userText) {
     if (s.provider == 2) url = "https://api.groq.com/openai/v1/chat/completions";
     else if (s.provider == 3)
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+    else if (s.provider == 4) url = "https://openrouter.ai/api/v1/chat/completions";
+    else if (s.provider == 5) url = "https://api.cerebras.ai/v1/chat/completions";
+    else if (s.provider == 6) url = "https://api.mistral.ai/v1/chat/completions";
     headers = {{"content-type", "application/json"},
                {"Authorization", "Bearer " + key}};
   }
@@ -2728,16 +2986,19 @@ void askAi(const std::string &userText) {
   if (s.provider == 2)
     for (const char *m : {"openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"})
       if (model != m) candidates.emplace_back(m);
+  if (s.provider == 5)
+    for (const char *m : {"gpt-oss-120b", "qwen-3.8-27b", "llama3.1-8b"})
+      if (model != m) candidates.emplace_back(m);
 
   HttpResult res;
   for (size_t ci = 0; ci < candidates.size(); ++ci) {
     model = candidates[ci];
     res = httpPost(url, headers, buildBody(model));
-    const bool modelGone = s.provider == 2 && (res.status == 404 || res.status == 400) &&
+    const bool modelGone = (s.provider == 2 || s.provider == 5) && (res.status == 404 || res.status == 400) &&
                            lower(res.body).find("model") != std::string::npos;
     if (!modelGone) break;
   }
-  if (res.status >= 200 && res.status < 300 && s.provider == 2 && model != trim(s.model)) {
+  if (res.status >= 200 && res.status < 300 && (s.provider == 2 || s.provider == 5) && model != trim(s.model)) {
     { // remember the model that works
       std::lock_guard<std::mutex> lock(g_mutex);
       g_settings.model = model;
@@ -2759,11 +3020,17 @@ void askAi(const std::string &userText) {
     if (res.status == 401) error = "Error 401: API key rejected. Check your key.";
     else if (res.status == 429)
       error = "Daily free limit reached for " + model +
-              ". Try another model/provider (Groq has bigger free limits) or wait until tomorrow.";
+              ". Try another free provider (OpenRouter, Cerebras, Groq, Mistral) or wait a bit.";
     else if (error.size() > 220) error.resize(220);
   }
 
   if (g_shuttingDown.load()) return;
+  if (react) {
+    if (!error.empty()) { g_reactBackoff = nowSec() + 240.0; return; }
+    std::string low = reply;
+    for (auto &c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low.find("[none]") != std::string::npos || trim(reply).empty()) return;
+  }
 
   int emo = EmoIdle;
   if (!error.empty()) {
@@ -2783,7 +3050,8 @@ void askAi(const std::string &userText) {
 
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (error.empty()) {
+    if (react) {
+    } else if (error.empty()) {
       g_convo.emplace_back("assistant", reply);
     } else if (!g_convo.empty() && g_convo.back().first == "user") {
       g_convo.pop_back(); // keep the API history alternating
@@ -2797,6 +3065,7 @@ void askAi(const std::string &userText) {
       std::lock_guard<std::mutex> lock(g_mutex);
       say = g_settings.speak;
     }
+    if (g_voiceTurn.exchange(false)) say = true;
     if (say) {
       try {
         speakText(reply, emo);
@@ -2804,6 +3073,7 @@ void askAi(const std::string &userText) {
       }
     }
   } else {
+    g_voiceTurn = false;
     addDisplay(false, "[" + error + "]");
   }
   LOGI("request done (status %d)", res.status);
@@ -2855,6 +3125,170 @@ void startSend(bool fromMenu = true) {
     g_busy = false;
   });
 }
+
+// ---- Voice assistant: record the mic, turn speech into text with free Groq Whisper, send it ----
+void voiceWorker() {
+  if (g_listening.exchange(true)) return;
+  g_micStop = false;
+  auto fail = [&](const std::string &msg) {
+    g_listening = false;
+    addDisplay(false, "[" + msg + "]");
+    g_emotion = EmoSad;
+    g_emotionUntil = nowSec() + 4.0;
+    g_bubbleUntil = nowSec() + 8.0;
+  };
+  std::string key;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    key = trim(g_settings.provider == 2 ? g_settings.apiKey : g_settings.voiceKey);
+  }
+  if (key.empty()) {
+    fail("Mic needs a free Groq key (console.groq.com). Paste it in AI Chat Settings: pick Groq as provider, "
+         "or turn on 'Show API key box' and fill 'Groq key for the Mic'.");
+    return;
+  }
+  bool attached = false;
+  JNIEnv *env = attachEnv(attached);
+  if (!env) {
+    fail("Mic is not available");
+    return;
+  }
+  env->PushLocalFrame(32);
+  auto clearEx = [&]() {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  };
+  std::vector<int16_t> pcm;
+  bool recOk = false;
+  std::string why = "Allow Microphone permission for LeviLauncher (phone Settings > Apps), then try again.";
+  jclass ar = env->FindClass("android/media/AudioRecord");
+  clearEx();
+  if (ar) {
+    jmethodID minSz = env->GetStaticMethodID(ar, "getMinBufferSize", "(III)I");
+    jmethodID ctor = env->GetMethodID(ar, "<init>", "(IIIII)V");
+    clearEx();
+    if (minSz && ctor) {
+      jint mb = env->CallStaticIntMethod(ar, minSz, 16000, 16, 2);
+      clearEx();
+      if (mb < 3200) mb = 3200;
+      jobject rec = env->NewObject(ar, ctor, 1, 16000, 16, 2, mb * 4);
+      clearEx();
+      if (rec) {
+        jmethodID getState = env->GetMethodID(ar, "getState", "()I");
+        jmethodID start = env->GetMethodID(ar, "startRecording", "()V");
+        jmethodID stop = env->GetMethodID(ar, "stop", "()V");
+        jmethodID release = env->GetMethodID(ar, "release", "()V");
+        jmethodID readM = env->GetMethodID(ar, "read", "([SII)I");
+        clearEx();
+        if (getState && start && stop && release && readM && env->CallIntMethod(rec, getState) == 1) {
+          clearEx();
+          env->CallVoidMethod(rec, start);
+          clearEx();
+          jshortArray arr = env->NewShortArray(1600);
+          bool spoke = false;
+          const double t0 = nowSec();
+          double lastVoice = t0;
+          recOk = true;
+          while (!g_shuttingDown.load() && !g_micStop.load()) {
+            const jint n = env->CallIntMethod(rec, readM, arr, 0, 1600);
+            clearEx();
+            if (n <= 0) {
+              std::this_thread::sleep_for(std::chrono::milliseconds(20));
+              if (nowSec() - t0 > 2.0 && pcm.empty()) break;
+              continue;
+            }
+            std::vector<jshort> tmp(static_cast<size_t>(n));
+            env->GetShortArrayRegion(arr, 0, n, tmp.data());
+            double sum = 0;
+            for (jshort x : tmp) sum += static_cast<double>(x) * x;
+            const double rms = std::sqrt(sum / n);
+            for (jshort x : tmp) pcm.push_back(x);
+            const double now = nowSec();
+            if (rms > 900.0) {
+              spoke = true;
+              lastVoice = now;
+            }
+            if (spoke && now - lastVoice > 1.3) break;
+            if (!spoke && now - t0 > 7.0) break;
+            if (now - t0 > 14.0) break;
+          }
+          env->CallVoidMethod(rec, stop);
+          clearEx();
+          if (!spoke) pcm.clear();
+        }
+        if (getState) {
+          if (release) env->CallVoidMethod(rec, release);
+          clearEx();
+        }
+      }
+    }
+  }
+  env->PopLocalFrame(nullptr);
+  if (attached) g_vm->DetachCurrentThread();
+  g_listening = false;
+  if (g_shuttingDown.load()) return;
+  if (!recOk) {
+    fail(why);
+    return;
+  }
+  if (pcm.size() < 8000) {
+    addDisplay(false, "[I didn't hear anything. Tap Mic and speak.]");
+    return;
+  }
+
+  // WAV (16 kHz mono 16-bit)
+  std::string wav;
+  const uint32_t dataLen = static_cast<uint32_t>(pcm.size() * 2);
+  auto put32 = [&](uint32_t x) { for (int i = 0; i < 4; ++i) wav.push_back(static_cast<char>((x >> (8 * i)) & 0xFF)); };
+  auto put16 = [&](uint16_t x) { wav.push_back(static_cast<char>(x & 0xFF)); wav.push_back(static_cast<char>(x >> 8)); };
+  wav += "RIFF"; put32(36 + dataLen); wav += "WAVEfmt "; put32(16); put16(1); put16(1);
+  put32(16000); put32(32000); put16(2); put16(16); wav += "data"; put32(dataLen);
+  for (int16_t x : pcm) put16(static_cast<uint16_t>(x));
+
+  const std::string bd = "----LeviAiChatBoundary7f3a";
+  std::string body;
+  auto field = [&](const char *n, const char *val) {
+    body += "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + n + "\"\r\n\r\n" + val + "\r\n";
+  };
+  field("model", "whisper-large-v3-turbo");
+  field("response_format", "json");
+  field("temperature", "0");
+  body += "--" + bd + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n"
+          "Content-Type: audio/wav\r\n\r\n";
+  body += wav;
+  body += "\r\n--" + bd + "--\r\n";
+  setStatus("Listening to what you said...");
+  const HttpResult res = httpPost("https://api.groq.com/openai/v1/audio/transcriptions",
+                                  {{"content-type", "multipart/form-data; boundary=" + bd},
+                                   {"Authorization", "Bearer " + key}},
+                                  body);
+  setStatus("");
+  if (g_shuttingDown.load()) return;
+  std::string text;
+  if (!res.error.empty()) {
+    fail("Mic error: " + res.error);
+    return;
+  }
+  if (res.status == 401) {
+    fail("Mic: the Groq key was rejected. Check the key.");
+    return;
+  }
+  if (res.status < 200 || res.status >= 300 || !extractJsonString(res.body, "text", text)) {
+    fail("Mic: couldn't understand (error " + std::to_string(res.status) + ")");
+    return;
+  }
+  text = trim(text);
+  if (text.empty()) {
+    addDisplay(false, "[I didn't catch that. Try again.]");
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_pendingMessage = text;
+  }
+  g_voiceTurn = true;
+  startSend(false);
+}
+
 
 void clearChat() {
   {
@@ -3013,11 +3447,11 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
           break;
         case 9: { // poke her: she reacts
           const double now = nowSec();
-          static const int kReact[] = {EmoHappy, EmoLove, EmoSurprised, EmoLaugh, EmoShy};
+          static const int kReact[] = {EmoHappy, EmoLove, EmoSurprised, EmoLaugh, EmoShy, EmoWink, EmoExcited, EmoSmug};
           if (now - g_lastTap.load() < 1.6) ++g_tapCount; else g_tapCount = 1;
           g_lastTap = now;
           g_tapT = now;
-          const int pick = static_cast<int>(rnd01(now) * 5.0f) % 5;
+          const int pick = static_cast<int>(rnd01(now) * 8.0f) % 8;
           g_emotion = g_tapCount.load() >= 5 ? static_cast<int>(EmoAngry) : kReact[pick];
           g_emotionUntil = now + 2.2;
           break;
@@ -3025,19 +3459,30 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
         case 20: case 21: case 22:
           applySuggestion(target - 20);
           break;
+        case 14: // Mic
+          if (g_listening.load()) {
+            g_micStop = true;
+          } else if (!g_busy.load()) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_workers.emplace_back(voiceWorker);
+          }
+          break;
         case 13: { // Look at screen: attach / remove
           bool live;
           {
             std::lock_guard<std::mutex> lock(g_mutex);
             live = g_settings.lookLive;
           }
-          if (hasAttachment()) {
+          if (g_lookKeep.load() || hasAttachment()) {
+            g_lookKeep = false;
             std::lock_guard<std::mutex> lock(g_mutex);
             g_attachB64.clear();
           } else if (live) {
+            g_lookKeep = true;
             std::lock_guard<std::mutex> lock(g_mutex);
-            g_workers.emplace_back(captureScreenWorker);
+            g_workers.emplace_back([]() { captureScreenWorker(false); });
           } else {
+            g_lookKeep = true;
             attachFromGallery();
           }
           break;
@@ -3103,6 +3548,7 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
     }()) {}
     else if (s.companion && L.pillHist.has(e.x, e.y)) target = 6;
     else if (s.companion && L.pillLook.has(e.x, e.y)) target = 13;
+    else if (s.companion && L.pillMic.has(e.x, e.y)) target = 14;
     else if (s.companion && L.pillChat.has(e.x, e.y)) target = 5;
     else if (s.companion && g_fk.load() > 0.0f) {
       const float k = g_fk.load(), fx = g_fx.load(), fy = g_fy.load();
@@ -3196,8 +3642,12 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
   bool persist = true;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (key == "provider") g_settings.provider = std::clamp(toInt(value, 0), 0, 3);
+    if (key == "provider") g_settings.provider = std::clamp(toInt(value, 0), 0, 6);
     else if (key == "apiKey") g_settings.apiKey = std::string(value);
+    else if (key == "voiceKey") g_settings.voiceKey = std::string(value);
+    else if (key == "autoReact") g_settings.autoReact = toBool(value, false);
+    else if (key == "reactEvery") g_settings.reactEvery = std::clamp(toInt(value, 40), 15, 180);
+    else if (key == "opacity") g_settings.opacity = std::clamp(toInt(value, 70), 10, 100);
     else if (key == "model") g_settings.model = std::string(value);
     else if (key == "persona") {
       if (!trim(std::string(value)).empty()) g_settings.persona = std::string(value);
@@ -3384,10 +3834,12 @@ public:
             .hideInHudEditor(true)
             .config("provider", "AI provider", ConfigType::Radio,
                     std::to_string(s.provider),
-                    "Claude,ChatGPT,Groq (free),Gemini (free)")
+                    "Claude,ChatGPT,Groq (free),Gemini (free),OpenRouter (free),Cerebras (free),Mistral (free)")
             .config("editKey", "Show API key box", ConfigType::Toggle, "false")
             .config("apiKey", "API key (stays on this phone)", ConfigType::Text,
                     s.apiKey, "", "", "editKey")
+            .config("voiceKey", "Groq key for the Mic (free) - only if provider is not Groq", ConfigType::Text,
+                    s.voiceKey, "", "", "editKey")
             .config("model", "Model (blank = default)", ConfigType::Text, s.model)
             .config("persona", "AI personality", ConfigType::Text, s.persona)
             .config("logPanel", "Also show old chat log panel", ConfigType::Toggle,
@@ -3398,6 +3850,10 @@ public:
                     s.closeMenu ? "true" : "false")
             .config("lookLive", "Look button: capture game screen (experimental)", ConfigType::Toggle,
                     s.lookLive ? "true" : "false")
+            .config("autoReact", "Friend reacts to my gameplay by herself (watches screen)", ConfigType::Toggle,
+                    s.autoReact ? "true" : "false")
+            .config("reactEvery", "How often she looks (seconds)", ConfigType::SliderInt,
+                    std::to_string(s.reactEvery), "15", "180")
             .config("companion", "Show friend on screen", ConfigType::Toggle,
                     s.companion ? "true" : "false")
             .config("voicePitch", "Voice pitch (%)", ConfigType::SliderInt,
@@ -3437,6 +3893,32 @@ public:
     pl::input::registerTouchCallback(onTouch);
     pl::input::registerKeyCallback(onKey);
     pl::input::registerTextInputCallback(onText);
+
+    // Auto-react: she glances at the game every now and then and reacts by herself.
+    g_workers.emplace_back([]() {
+      double next = nowSec() + 25.0;
+      while (!g_shuttingDown.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        Settings cs;
+        {
+          std::lock_guard<std::mutex> lock(g_mutex);
+          cs = g_settings;
+        }
+        const double now = nowSec();
+        if (!cs.autoReact || !g_enabled.load()) { next = now + 15.0; continue; }
+        if (now < next || now < g_reactBackoff) continue;
+        next = now + static_cast<double>(cs.reactEvery);
+        if (trim(cs.apiKey).empty() || cs.provider == 2 || cs.provider == 5) continue;
+        if (g_screenOpen.load() || g_barOpen.load() || g_listening.load() || g_looking.load() || g_lookKeep.load()) continue;
+        if (g_busy.exchange(true)) continue;
+        try {
+          captureScreenWorker(true);
+          askAi("[auto] This is my current game screen. React as my friend.", true);
+        } catch (...) {
+        }
+        g_busy = false;
+      }
+    });
 
     // Animation ticker for the ghost.
     g_ticker = std::thread([]() {
@@ -3497,6 +3979,8 @@ public:
                     std::to_string(s.friendY), "0", "100")
             .config("friendSize", "Friend size (%)", ConfigType::SliderInt,
                     std::to_string(s.friendSize), "50", "200")
+            .config("opacity", "Chat box opacity (lower = more see-through)", ConfigType::SliderInt,
+                    std::to_string(s.opacity), "10", "100")
             .config("theme", "Chat colour theme", ConfigType::Radio,
                     std::to_string(s.theme),
                     "Pastel pink,Lavender,Mint,Sky,Midnight")
