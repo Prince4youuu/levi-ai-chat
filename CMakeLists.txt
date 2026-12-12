@@ -28,6 +28,16 @@ if(NOT fmt_POPULATED)
     FetchContent_Populate(fmt)
 endif()
 
+# stb_image (single header) lets "My picture" load PNG/JPG files.
+FetchContent_Declare(
+    stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        21866938dc8288aec83f31bb02e655a0d3847cd7)
+FetchContent_GetProperties(stb)
+if(NOT stb_POPULATED)
+    FetchContent_Populate(stb)
+endif()
+
 # Empty stand-in named libpreloader.so. It is NOT shipped. Linking against it
 # only makes our .so record "I need libpreloader.so", so at runtime Android
 # resolves pl::modmenu::* from the launcher's already-loaded real preloader.
@@ -41,7 +51,8 @@ set_target_properties(preloader_stub PROPERTIES
 add_library(ai_chat SHARED src/AiChatMod.cpp)
 target_include_directories(ai_chat PRIVATE
     "${preloader_android_SOURCE_DIR}/include"
-    "${fmt_SOURCE_DIR}/include")
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
 target_compile_definitions(ai_chat PRIVATE FMT_HEADER_ONLY=1)
 target_compile_options(ai_chat PRIVATE
     -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
