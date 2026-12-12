@@ -30,8 +30,13 @@
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
 #include <stb_image.h>
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STBI_WRITE_NO_STDIO
+#include <stb_image_write.h>
+#include <dlfcn.h>
 
 #include <pl/Mod.hpp>
+#include <pl/memory/Hook.hpp>
 #include <pl/Input.hpp>
 #include <pl/ModMenu.hpp>
 #include <pl/ModMenuConfig.hpp>
@@ -69,6 +74,7 @@ struct Settings {
   int voiceRate = 100;   // percent
   int character = 1;     // 0 = ghost Boo, 1 = girl Mimi, 2 = my own picture
   bool closeMenu = true; // close the mod menu after Send
+  bool lookLive = false; // capture the game screen directly (experimental)
   std::string name;      // friend's name (empty = default)
   int hairColor = 0, hairStyle = 0, eyeColor = 0, outfit = 0;
   int accessory = 0, pet = 1, theme = 0;
@@ -291,6 +297,7 @@ void saveSettings() {
   f << "voiceRate=" << s.voiceRate << "\n";
   f << "character=" << s.character << "\n";
   f << "closeMenu=" << (s.closeMenu ? "true" : "false") << "\n";
+  f << "lookLive=" << (s.lookLive ? "true" : "false") << "\n";
   f << "name=" << encodeLine(s.name) << "\n";
   f << "hairColor=" << s.hairColor << "\nhairStyle=" << s.hairStyle << "\neyeColor=" << s.eyeColor
     << "\noutfit=" << s.outfit << "\naccessory=" << s.accessory << "\npet=" << s.pet
@@ -327,6 +334,7 @@ void loadSettings() {
     else if (k == "mode") s.mode = std::clamp(toInt(v, 2), 0, 2);
     else if (k == "picKey") s.picKey = toBool(v, true);
     else if (k == "closeMenu") s.closeMenu = toBool(v, true);
+    else if (k == "lookLive") s.lookLive = toBool(v, false);
     else if (k == "name") s.name = v;
     else if (k == "hairColor") s.hairColor = std::clamp(toInt(v, 0), 0, 9);
     else if (k == "hairStyle") s.hairStyle = std::clamp(toInt(v, 0), 0, 4);
@@ -1713,8 +1721,215 @@ ScreenLayout screenLayout(float W, float H) {
   return L;
 }
 
+// ---------------------------------------------------------------------------
+// Screen look: the AI can see a screenshot (from the gallery, or captured from the game)
+// ---------------------------------------------------------------------------
+std::string g_attachB64;               // JPEG (base64) waiting to be sent with the next message
+std::string g_capB64;                  // result of the live capture
+std::atomic<bool> g_hideHud{false};
+std::atomic<bool> g_capReq{false}, g_capDone{false}, g_capFail{false};
+std::atomic<bool> g_looking{false};
+
+std::string base64Encode(const std::string &in) {
+  static const char *tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((in.size() + 2) / 3 * 4);
+  size_t i = 0;
+  while (i + 2 < in.size()) {
+    const unsigned n = (static_cast<unsigned char>(in[i]) << 16) | (static_cast<unsigned char>(in[i + 1]) << 8) |
+                       static_cast<unsigned char>(in[i + 2]);
+    out += tbl[(n >> 18) & 63]; out += tbl[(n >> 12) & 63]; out += tbl[(n >> 6) & 63]; out += tbl[n & 63];
+    i += 3;
+  }
+  if (i + 1 == in.size()) {
+    const unsigned n = static_cast<unsigned char>(in[i]) << 16;
+    out += tbl[(n >> 18) & 63]; out += tbl[(n >> 12) & 63]; out += "==";
+  } else if (i + 2 == in.size()) {
+    const unsigned n = (static_cast<unsigned char>(in[i]) << 16) | (static_cast<unsigned char>(in[i + 1]) << 8);
+    out += tbl[(n >> 18) & 63]; out += tbl[(n >> 12) & 63]; out += tbl[(n >> 6) & 63]; out += '=';
+  }
+  return out;
+}
+
+void jpgSink(void *ctx, void *data, int size) {
+  static_cast<std::string *>(ctx)->append(static_cast<const char *>(data), static_cast<size_t>(size));
+}
+
+// RGBA (top row first) -> downscaled JPEG -> base64
+bool encodeJpegB64(const unsigned char *rgba, int w, int h, std::string &out) {
+  if (w <= 0 || h <= 0) return false;
+  const int maxEdge = 768;
+  int nw = w, nh = h;
+  if (std::max(w, h) > maxEdge) {
+    const float sc = static_cast<float>(maxEdge) / static_cast<float>(std::max(w, h));
+    nw = std::max(1, static_cast<int>(static_cast<float>(w) * sc));
+    nh = std::max(1, static_cast<int>(static_cast<float>(h) * sc));
+  }
+  std::vector<unsigned char> rgb(static_cast<size_t>(nw) * static_cast<size_t>(nh) * 3);
+  for (int y = 0; y < nh; ++y) {
+    const int y0 = y * h / nh, y1 = std::max(y0 + 1, (y + 1) * h / nh);
+    for (int x = 0; x < nw; ++x) {
+      const int x0 = x * w / nw, x1 = std::max(x0 + 1, (x + 1) * w / nw);
+      unsigned sum[3] = {0, 0, 0}, n = 0;
+      for (int yy = y0; yy < y1; ++yy)
+        for (int xx = x0; xx < x1; ++xx) {
+          const unsigned char *p = rgba + (static_cast<size_t>(yy) * static_cast<size_t>(w) + static_cast<size_t>(xx)) * 4;
+          sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2];
+          ++n;
+        }
+      unsigned char *o = &rgb[(static_cast<size_t>(y) * static_cast<size_t>(nw) + static_cast<size_t>(x)) * 3];
+      for (int c = 0; c < 3; ++c) o[c] = static_cast<unsigned char>(sum[c] / n);
+    }
+  }
+  std::string jpg;
+  if (!stbi_write_jpg_to_func(jpgSink, &jpg, nw, nh, 3, rgb.data(), 72) || jpg.empty()) return false;
+  out = base64Encode(jpg);
+  return true;
+}
+
+bool hasAttachment() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  return !g_attachB64.empty();
+}
+
+// ---------------------------------------------------------------------------
+// Word suggestions (the phone keyboard's own suggestions are switched off by the launcher)
+// ---------------------------------------------------------------------------
+const char *const kWords[] = {
+    "about","above","after","again","against","all","also","always","and","another","answer","any","are","armor",
+    "around","ask","attack","awesome","axe","back","bed","before","best","better","between","big","biome","block",
+    "blocks","boat","bow","break","bridge","build","building","buy","can","cave","chest","chicken","choose","clock",
+    "close","coal","cold","come","command","cool","cow","craft","creeper","creative","cute","damage","dark",
+    "day","dead","death","diamond","diamonds","different","dig","door","dragon","drop","easy","eat","emerald",
+    "enchant","enchanting","end","ender","enemy","enough","explain","explore","fast","favorite","find","fire","first",
+    "fish","food","for","friend","friends","from","fun","game","get","give","gold","good","great","grass","hard",
+    "have","health","hello","help","here","hide","hit","home","horse","house","how","hunger","iron","island","item",
+    "items","just","keep","kill","know","lava","learn","let","level","life","light","like","little","look","lost",
+    "love","make","map","mine","mining","mob","mobs","money","more","most","move","much","music","name","need",
+    "nether","never","night","not","now","ocean","off","old","open","other","over","pickaxe","pig","place","play",
+    "player","please","portal","potion","pretty","protect","quick","rain","really","red","redstone","remember",
+    "right","run","safe","sand","say","see","server","sheep","shield","show","skeleton","sleep","small","smart",
+    "something","soon","speed","spider","spawn","stone","story","strong","sword","take","tell","thank","thanks",
+    "that","the","their","then","there","these","thing","think","this","time","today","tool","tools","torch",
+    "town","tree","trick","trust","try","use","very","village","villager","wait","walk","want","water","way",
+    "weapon","what","when","where","which","while","who","why","will","wood","world","wow","yes","you","your",
+    "zombie","achha","accha","aur","bahut","banao","batao","bhai","bhi","chahiye","dekh","dekho","dikha","haan",
+    "hai","hoga","kaise","kaisa","kahan","karo","kaun","kya","kyun","kyu","madad","mera","meri","mujhe","nahi",
+    "samajh","theek","tumhara","tumhare","tum","yaar","abhi","wala","wali","bolo","sunao","khelo","chalo"};
+struct Typo { const char *bad, *good; };
+const Typo kTypos[] = {{"teh","the"},{"dont","don't"},{"cant","can't"},{"wont","won't"},{"im","I'm"},{"ive","I've"},
+                       {"thx","thanks"},{"pls","please"},{"plz","please"},{"wat","what"},{"waht","what"},
+                       {"recieve","receive"},{"definately","definitely"},{"adn","and"},{"taht","that"},
+                       {"wiht","with"},{"becuase","because"},{"freind","friend"},{"minecraf","minecraft"},
+                       {"creaper","creeper"},{"diamnd","diamond"},{"zombi","zombie"}};
+
+std::vector<std::string> g_learned; // words from your own messages (guarded by g_mutex)
+
+std::string lowerStr(std::string v) {
+  for (auto &c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return v;
+}
+bool isWordChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '\'' || c == '-'; }
+
+size_t editDist1(const std::string &a, const std::string &b) { // 0/1/2 (2 = "more")
+  if (a == b) return 0;
+  if (std::abs(static_cast<int>(a.size()) - static_cast<int>(b.size())) > 1) return 2;
+  size_t i = 0;
+  while (i < a.size() && i < b.size() && a[i] == b[i]) ++i;
+  if (a.size() == b.size()) {
+    if (a.compare(i + 1, std::string::npos, b, i + 1, std::string::npos) == 0) return 1;
+    if (i + 1 < a.size() && a[i] == b[i + 1] && a[i + 1] == b[i] &&
+        a.compare(i + 2, std::string::npos, b, i + 2, std::string::npos) == 0) return 1;
+    return 2;
+  }
+  const std::string &lg = a.size() > b.size() ? a : b, &sh = a.size() > b.size() ? b : a;
+  return lg.compare(i + 1, std::string::npos, sh, i, std::string::npos) == 0 ? 1 : 2;
+}
+
+// the word being typed at the end of `pending`
+std::string trailingWord(const std::string &pending) {
+  size_t e = pending.size(), b = e;
+  while (b > 0 && isWordChar(pending[b - 1])) --b;
+  return pending.substr(b, e - b);
+}
+
+std::vector<std::string> suggestionsFor(const std::string &pending, const std::vector<std::string> &learned) {
+  std::vector<std::string> out;
+  const std::string word = trailingWord(pending);
+  if (word.size() < 2) return out;
+  const std::string low = lowerStr(word);
+  const bool cap = std::isupper(static_cast<unsigned char>(word[0])) != 0;
+  auto add = [&](const std::string &w) {
+    if (out.size() >= 3 || lowerStr(w) == low) return;
+    std::string x = w;
+    if (cap && !x.empty()) x[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(x[0])));
+    for (auto &o : out) if (o == x) return;
+    out.push_back(x);
+  };
+  std::vector<std::string> pre;
+  for (const auto &w : learned) if (w.rfind(low, 0) == 0) pre.push_back(w);
+  for (const char *w : kWords) if (std::string(w).rfind(low, 0) == 0) pre.emplace_back(w);
+  std::stable_sort(pre.begin(), pre.end(), [](const std::string &a, const std::string &b) { return a.size() < b.size(); });
+  for (const auto &w : pre) add(w);
+  if (out.size() < 3 && low.size() >= 3) { // typo fix: one letter off
+    for (const auto &w : learned) if (editDist1(low, w) == 1) add(w);
+    for (const char *w : kWords) if (editDist1(low, w) == 1) add(w);
+  }
+  return out;
+}
+
+void applySuggestion(int idx) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto sg = suggestionsFor(g_pendingMessage, g_learned);
+  if (idx < 0 || idx >= static_cast<int>(sg.size())) return;
+  const std::string word = trailingWord(g_pendingMessage);
+  g_pendingMessage.resize(g_pendingMessage.size() - word.size());
+  g_pendingMessage += sg[static_cast<size_t>(idx)] + " ";
+}
+
+void learnWords(const std::string &text) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  std::string cur;
+  auto flush = [&]() {
+    if (cur.size() >= 3 && cur.size() <= 20) {
+      const std::string w = lowerStr(cur);
+      if (std::find(g_learned.begin(), g_learned.end(), w) == g_learned.end()) {
+        g_learned.push_back(w);
+        if (g_learned.size() > 400) g_learned.erase(g_learned.begin());
+      }
+    }
+    cur.clear();
+  };
+  for (char c : text) {
+    if (std::isalpha(static_cast<unsigned char>(c))) cur.push_back(c);
+    else flush();
+  }
+  flush();
+}
+
+// replace a known typo when the user finishes a word with a space
+void autoCorrectLastWord() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  std::string &p = g_pendingMessage;
+  if (p.empty() || p.back() != ' ') return;
+  std::string head = p.substr(0, p.size() - 1);
+  const std::string word = trailingWord(head);
+  if (word.empty()) return;
+  const std::string low = lowerStr(word);
+  for (const auto &t : kTypos) {
+    if (low == t.bad) {
+      head.resize(head.size() - word.size());
+      std::string good = t.good;
+      if (std::isupper(static_cast<unsigned char>(word[0])) && good[0] != 'I')
+        good[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(good[0])));
+      p = head + good + " ";
+      return;
+    }
+  }
+}
+
 struct CompactLayout {
-  Rect bar, barSend, barClose, friendHit, pillChat, pillHist;
+  Rect bar, barSend, barClose, friendHit, pillChat, pillHist, pillLook, chip[3];
   float cx, cy, k, groundY;
 };
 CompactLayout compactLayout(const Settings &s, float W, float H) {
@@ -1734,10 +1949,15 @@ CompactLayout compactLayout(const Settings &s, float W, float H) {
   L.pillChat = {L.cx - 72, py, 64, 30};
   L.pillHist = {L.cx + 2, py, 84, 30};
   L.pillHist.x = L.cx + 2;
+  L.pillLook = {L.cx - 72, py + 36, 158, 30};
   const float bw = std::min(W * 0.74f, 860.0f);
   L.bar = {(W - bw) / 2, std::max(8.0f, H * 0.04f), bw, 56};
   L.barClose = {L.bar.x + L.bar.w - 56, L.bar.y + 8, 48, 40};
   L.barSend = {L.barClose.x - 8 - 110, L.bar.y + 8, 110, 40};
+  {
+    const float cw = std::min(230.0f, (L.bar.w - 16) / 3.0f);
+    for (int i = 0; i < 3; ++i) L.chip[i] = {L.bar.x + static_cast<float>(i) * (cw + 8), L.bar.y + L.bar.h + 8, cw, 36};
+  }
   return L;
 }
 
@@ -1891,6 +2111,8 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
     drawFriend(v, s, fx, fy, fk, t, emo, t < g_talkUntil.load());
     drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
     drawButton(v, L.pillHist, th.border, 0xFFFFFFFFu, "History", 15);
+    drawButton(v, L.pillLook, hasAttachment() ? 0xFF3DBE7Au : th.border, 0xFFFFFFFFu,
+               g_looking.load() ? "Looking..." : (hasAttachment() ? "Screen: ON (tap=off)" : "Look at screen"), 14);
 
     // speech bubble above her head
     std::string text;
@@ -1951,6 +2173,13 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
     }
     drawButton(v, L.barSend, th.accent, 0xFFFFFFFFu, "Send", 19);
     drawButton(v, L.barClose, th.border, 0xFFFFFFFFu, "X", 19);
+    std::vector<std::string> learned;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      learned = g_learned;
+    }
+    const auto sg = suggestionsFor(pending, learned);
+    for (size_t i = 0; i < sg.size(); ++i) drawButton(v, L.chip[i], th.accent, 0xFFFFFFFFu, sg[i], 19);
   }
 }
 
@@ -1965,7 +2194,7 @@ void refreshHud() {
     status = g_status;
   }
 
-  if (!g_enabled.load()) {
+  if (!g_enabled.load() || g_hideHud.load()) {
     pl::modmenu::submitDrawCommands(kModuleId, {});
     return;
   }
@@ -2269,6 +2498,135 @@ int parseEmotion(std::string &reply) {
   return emo;
 }
 
+// --- live capture: grab the frame just before the game swaps buffers ---
+using SwapFn = unsigned (*)(void *, void *);
+SwapFn g_origSwap = nullptr;
+pl::memory::HookHandle g_swapHook;
+bool g_swapTried = false;
+
+void captureFrame(void *dpy, void *surf) {
+  using QueryFn = unsigned (*)(void *, void *, int, int *);
+  using ReadFn = void (*)(int, int, int, int, unsigned, unsigned, void *);
+  using GetIntFn = void (*)(unsigned, int *);
+  using BindFn = void (*)(unsigned, unsigned);
+  auto query = reinterpret_cast<QueryFn>(dlsym(RTLD_DEFAULT, "eglQuerySurface"));
+  auto readPx = reinterpret_cast<ReadFn>(dlsym(RTLD_DEFAULT, "glReadPixels"));
+  auto getInt = reinterpret_cast<GetIntFn>(dlsym(RTLD_DEFAULT, "glGetIntegerv"));
+  auto bindFb = reinterpret_cast<BindFn>(dlsym(RTLD_DEFAULT, "glBindFramebuffer"));
+  if (!query || !readPx || !getInt || !bindFb) {
+    g_capFail = true;
+    return;
+  }
+  int w = 0, h = 0;
+  query(dpy, surf, 0x3057, &w);
+  query(dpy, surf, 0x3056, &h);
+  if (w <= 0 || h <= 0 || w > 8000 || h > 8000) {
+    g_capFail = true;
+    return;
+  }
+  int prev = 0;
+  getInt(0x8CAA, &prev); // GL_READ_FRAMEBUFFER_BINDING
+  bindFb(0x8CA8, 0);
+  std::vector<unsigned char> px(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+  readPx(0, 0, w, h, 0x1908, 0x1401, px.data());
+  bindFb(0x8CA8, static_cast<unsigned>(prev));
+  // GL rows start at the bottom: flip
+  std::vector<unsigned char> flipped(px.size());
+  const size_t row = static_cast<size_t>(w) * 4;
+  for (int y = 0; y < h; ++y)
+    std::copy_n(&px[static_cast<size_t>(h - 1 - y) * row], row, &flipped[static_cast<size_t>(y) * row]);
+  bool any = false;
+  for (size_t i = 0; i < flipped.size() && !any; i += 4097)
+    if (flipped[i] || flipped[i + 1 < flipped.size() ? i + 1 : i]) any = true;
+  std::string b64;
+  if (!any || !encodeJpegB64(flipped.data(), w, h, b64)) {
+    g_capFail = true;
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_capB64 = std::move(b64);
+  }
+  g_capDone = true;
+}
+
+unsigned hkSwap(void *dpy, void *surf) {
+  if (!g_shuttingDown.load() && g_capReq.exchange(false)) captureFrame(dpy, surf);
+  return g_origSwap ? g_origSwap(dpy, surf) : 0u;
+}
+
+bool installSwapHook() {
+  if (g_swapHook.installed()) return true;
+  if (g_swapTried) return false;
+  g_swapTried = true;
+  void *target = dlsym(RTLD_DEFAULT, "eglSwapBuffers");
+  if (!target) return false;
+  g_swapHook = pl::memory::HookHandle(target, reinterpret_cast<void *>(&hkSwap),
+                                      reinterpret_cast<pl::memory::FuncPtr *>(&g_origSwap));
+  return g_swapHook.installed();
+}
+
+void captureScreenWorker() {
+  if (g_looking.exchange(true)) return;
+  setStatus("Looking at your screen...");
+  bool ok = false;
+  if (installSwapHook()) {
+    g_hideHud = true; // keep our own buttons out of the picture
+    refreshHud();
+    std::this_thread::sleep_for(std::chrono::milliseconds(260));
+    g_capDone = false;
+    g_capFail = false;
+    g_capReq = true;
+    for (int i = 0; i < 150 && !g_capDone.load() && !g_capFail.load() && !g_shuttingDown.load(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    g_capReq = false;
+    ok = g_capDone.load();
+    g_hideHud = false;
+    if (ok) {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_attachB64 = g_capB64;
+    }
+  }
+  setStatus("");
+  if (!g_shuttingDown.load())
+    addDisplay(false, ok ? "Got it, I can see your screen! Now ask me about it."
+                         : "I couldn't grab the game screen on this device. Turn off the live-look "
+                           "option and use a gallery screenshot instead.");
+  g_looking = false;
+}
+
+void attachFromGallery() {
+  pl::input::openDocument("image/*", [](const pl::input::DocumentResult &r) {
+    if (!r.success) return;
+    std::vector<unsigned char> bytes;
+    {
+      std::ifstream f(r.path, std::ios::binary); // deleted after this callback: read now
+      if (f) bytes.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    }
+    if (bytes.empty() || bytes.size() > 20u * 1024u * 1024u) {
+      addDisplay(false, "Couldn't read that screenshot.");
+      return;
+    }
+    std::lock_guard<std::mutex> wl(g_mutex);
+    g_workers.emplace_back([bytes = std::move(bytes)]() {
+      int w = 0, h = 0, c = 0;
+      unsigned char *raw = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &c, 4);
+      std::string b64;
+      const bool ok = raw && encodeJpegB64(raw, w, h, b64);
+      if (raw) stbi_image_free(raw);
+      if (ok) {
+        {
+          std::lock_guard<std::mutex> lock(g_mutex);
+          g_attachB64 = std::move(b64);
+        }
+        addDisplay(false, "Screenshot attached! Ask me about it.");
+      } else {
+        addDisplay(false, "Couldn't read that screenshot. Use a PNG or JPG.");
+      }
+    });
+  });
+}
+
 void askAi(const std::string &userText) {
   Settings s;
   std::vector<std::pair<std::string, std::string>> convo;
@@ -2280,6 +2638,18 @@ void askAi(const std::string &userText) {
     // The API needs the conversation to start with a user turn.
     while (!g_convo.empty() && g_convo.front().first != "user") g_convo.erase(g_convo.begin());
     convo = g_convo;
+  }
+  std::string image;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    image.swap(g_attachB64); // used for this message only
+  }
+  if (!image.empty() && s.provider == 2) {
+    setStatus("");
+    addDisplay(false, "[Groq can't look at pictures. Switch the provider to Gemini (free) or Claude "
+                      "in AI Chat settings, then press Look again.]");
+    g_convo.pop_back();
+    return;
   }
 
   const bool claude = s.provider == 0;
@@ -2304,7 +2674,8 @@ void askAi(const std::string &userText) {
   std::string url;
   std::vector<std::pair<std::string, std::string>> headers;
   const std::string key = trim(s.apiKey);
-  const std::string system = s.persona + emotionRule(s.character, charNameOf(s));
+  const std::string system = s.persona + emotionRule(s.character, charNameOf(s)) +
+      (image.empty() ? std::string() : std::string(" The player attached a screenshot of their Minecraft screen. Answer about what you can see in it, in at most three short sentences."));
 
   if (claude) {
     url = "https://api.anthropic.com/v1/messages";
@@ -2335,8 +2706,18 @@ void askAi(const std::string &userText) {
     for (size_t i = 0; i < convo.size(); ++i) {
       if (claude && i > 0) body += ",";
       if (!claude) body += ",";
-      body += "{\"role\":\"" + convo[i].first + "\",\"content\":\"" +
-              jsonEscape(convo[i].second) + "\"}";
+      const bool withImg = !image.empty() && i + 1 == convo.size() && convo[i].first == "user";
+      if (!withImg) {
+        body += "{\"role\":\"" + convo[i].first + "\",\"content\":\"" +
+                jsonEscape(convo[i].second) + "\"}";
+      } else if (claude) {
+        body += "{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\","
+                "\"media_type\":\"image/jpeg\",\"data\":\"" + image + "\"}},{\"type\":\"text\",\"text\":\"" +
+                jsonEscape(convo[i].second) + "\"}]}";
+      } else {
+        body += "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"" + jsonEscape(convo[i].second) +
+                "\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64," + image + "\"}}]}";
+      }
     }
     body += "]}";
     return body;
@@ -2443,6 +2824,7 @@ void startSend(bool fromMenu = true) {
     return;
   }
   if (text.size() > 600) text.resize(600);
+  learnWords(text);
   if (trim(s.apiKey).empty()) {
     g_busy = false;
     addDisplay(false, "[Paste your API key in the AI Chat settings first]");
@@ -2640,6 +3022,26 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
           g_emotionUntil = now + 2.2;
           break;
         }
+        case 20: case 21: case 22:
+          applySuggestion(target - 20);
+          break;
+        case 13: { // Look at screen: attach / remove
+          bool live;
+          {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            live = g_settings.lookLive;
+          }
+          if (hasAttachment()) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_attachB64.clear();
+          } else if (live) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_workers.emplace_back(captureScreenWorker);
+          } else {
+            attachFromGallery();
+          }
+          break;
+        }
         case 6:
           g_barOpen = false;
           uiStopTyping();
@@ -2686,7 +3088,21 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
     if (g_barOpen.load() && L.barClose.has(e.x, e.y)) target = 7;
     else if (g_barOpen.load() && L.barSend.has(e.x, e.y)) target = 3;
     else if (g_barOpen.load() && L.bar.has(e.x, e.y)) target = 4;
+    else if (g_barOpen.load() && [&]() {
+      std::vector<std::string> learned;
+      std::string pend;
+      {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        learned = g_learned;
+        pend = g_pendingMessage;
+      }
+      const size_t n = suggestionsFor(pend, learned).size();
+      for (size_t i = 0; i < n; ++i)
+        if (L.chip[i].has(e.x, e.y)) { target = 20 + static_cast<int>(i); return true; }
+      return false;
+    }()) {}
     else if (s.companion && L.pillHist.has(e.x, e.y)) target = 6;
+    else if (s.companion && L.pillLook.has(e.x, e.y)) target = 13;
     else if (s.companion && L.pillChat.has(e.x, e.y)) target = 5;
     else if (s.companion && g_fk.load() > 0.0f) {
       const float k = g_fk.load(), fx = g_fx.load(), fy = g_fy.load();
@@ -2714,6 +3130,7 @@ bool onText(const pl::input::TextInputEvent &e) {
     else text.push_back(c);
   }
   appendPending(text);
+  if (!text.empty() && text.back() == ' ') autoCorrectLastWord();
   if (send) uiSend();
   return true;
 }
@@ -2797,6 +3214,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "mode") g_settings.mode = std::clamp(toInt(value, 2), 0, 2);
     else if (key == "picKey") g_settings.picKey = toBool(value, true);
     else if (key == "closeMenu") g_settings.closeMenu = toBool(value, true);
+    else if (key == "lookLive") g_settings.lookLive = toBool(value, false);
     else if (key == "name") g_settings.name = trim(std::string(value)).substr(0, 20);
     else if (key == "hairColor") g_settings.hairColor = std::clamp(toInt(value, 0), 0, 9);
     else if (key == "hairStyle") g_settings.hairStyle = std::clamp(toInt(value, 0), 0, 4);
@@ -2978,6 +3396,8 @@ public:
                     s.speak ? "true" : "false")
             .config("closeMenu", "Close menu after Send", ConfigType::Toggle,
                     s.closeMenu ? "true" : "false")
+            .config("lookLive", "Look button: capture game screen (experimental)", ConfigType::Toggle,
+                    s.lookLive ? "true" : "false")
             .config("companion", "Show friend on screen", ConfigType::Toggle,
                     s.companion ? "true" : "false")
             .config("voicePitch", "Voice pitch (%)", ConfigType::SliderInt,
@@ -3109,6 +3529,7 @@ public:
     for (auto &t : workers)
       if (t.joinable()) t.join();
     shutdownTts();
+    g_swapHook.reset();
     pl::modmenu::submitDrawCommands(kModuleId, {});
     pl::modmenu::unregisterModule(kModuleId);
     pl::modmenu::unregisterModule(kSettingsId);
