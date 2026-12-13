@@ -1901,13 +1901,13 @@ void drawBlocky(CmdList &v, const Settings &st, float cx, float cy, float k, dou
 }
 
 // ---- Built-in waifu stickers (16 faces) ----
-std::string g_wfId[16];
+std::string g_wfId[26];
 int g_wfW = 280, g_wfH = 302;
 std::atomic<bool> g_wfReady{false};
 
 void loadWaifu() {
   int ok = 0;
-  for (int i = 0; i < 16 && !g_shuttingDown.load(); ++i) {
+  for (int i = 0; i < 26 && !g_shuttingDown.load(); ++i) {
     int w = 0, h = 0, comp = 0;
     unsigned char *raw = stbi_load_from_memory(waifu::kImgs[i].data, static_cast<int>(waifu::kImgs[i].size), &w, &h, &comp, 4);
     if (!raw) continue;
@@ -1921,7 +1921,7 @@ void loadWaifu() {
       ++ok;
     }
   }
-  g_wfReady = ok == 16;
+  g_wfReady = ok >= 16 && !g_wfId[0].empty();
 }
 
 // Which sticker shows which feeling (0-based index into the pack's first 16).
@@ -1947,9 +1947,30 @@ int waifuFor(int emo, double t) {
 }
 
 void drawWaifu(CmdList &v, float cx, float cy, float k, double t, int emo, bool talking) {
-  static int cur = 0, prev = 0;
-  static double switchT = -10.0;
-  const int want = waifuFor(emo, t);
+  static int cur = 0, prev = 0, lastEmo = -1;
+  static double switchT = -10.0, emoT = 0.0;
+  static bool backMode = false;
+  if (emo != lastEmo) { lastEmo = emo; emoT = t; }
+  const double held = t - emoT;
+  // walking away from the camera: she shows her back while she walks
+  if (gGaitI > 0.5f) backMode = true;
+  else if (gGaitI < 0.2f) backMode = false;
+  int want = waifuFor(emo, t);
+  const bool backOk = g_wfId[16].size() > 0 && g_wfId[25].size() > 0;
+  if (backOk) {
+    if (backMode && emo != EmoSad && emo != EmoCry && emo != EmoScared && emo != EmoSurprised && emo != EmoSleepy) {
+      want = (emo == EmoHappy || emo == EmoLaugh || emo == EmoExcited || emo == EmoWink) ? 24
+           : emo == EmoAngry || emo == EmoPout ? 25
+           : emo == EmoLove ? 21
+           : (std::fmod(t, 8.0) < 5.0 ? 16 : 23);
+    } else if (!backMode) {
+      if (emo == EmoPout && held > 2.5) want = 19;     // hmph, turns away
+      else if (emo == EmoAngry && held > 3.0) want = 25;
+      else if (emo == EmoLove && held > 3.0) want = 21;
+      else if (emo == EmoScared && held > 2.5) want = 20; // shivers
+      else if (emo == EmoShy && held > 5.0) want = 22;
+    }
+  }
   if (want != cur) {
     prev = cur;
     cur = want;
