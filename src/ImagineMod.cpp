@@ -31,6 +31,12 @@
 #include <pl/ModMenu.hpp>
 #include <pl/ModMenuConfig.hpp>
 
+#ifdef __ANDROID__
+#define LEVI_ATTACH(e) g_vm->AttachCurrentThread(e, nullptr)
+#else
+#define LEVI_ATTACH(e) g_vm->AttachCurrentThread(reinterpret_cast<void **>(e), nullptr)
+#endif
+
 namespace {
 
 constexpr const char *kTag = "LeviImagine";
@@ -107,7 +113,7 @@ HttpRes httpGet(const std::string &url, const std::vector<std::pair<std::string,
   bool attached = false;
   const jint st = g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
   if (st == JNI_EDETACHED) {
-    if (g_vm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr) != JNI_OK) { res.error = "attach failed"; return res; }
+    if (LEVI_ATTACH(&env) != JNI_OK) { res.error = "attach failed"; return res; }
     attached = true;
   } else if (st != JNI_OK || !env) {
     res.error = "env failed";
