@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include "waifu_assets.h"
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -77,7 +78,8 @@ struct Settings {
   bool companion = true; // show the ghost friend
   int voicePitch = 100;  // percent
   int voiceRate = 100;   // percent
-  int character = 1;     // 0 = ghost Boo, 1 = girl Mimi, 2 = my own picture
+  int ver = 0;           // settings version (2 = waifu stickers are the default look)
+  int character = 4;     // 0 = ghost Boo, 1 = girl Mimi, 2 = my own picture
   bool closeMenu = true; // close the mod menu after Send
   bool lookLive = false; // capture the game screen directly (experimental)
   std::string name;      // friend's name (empty = default)
@@ -297,6 +299,7 @@ void saveSettings() {
   f << "reactEvery=" << s.reactEvery << "\n";
   f << "model=" << encodeLine(s.model) << "\n";
   f << "persona=" << encodeLine(s.persona) << "\n";
+  f << "ver=2\n";
   f << "textSize=" << s.textSize << "\n";
   f << "posX=" << s.posX << "\n";
   f << "posY=" << s.posY << "\n";
@@ -346,7 +349,8 @@ void loadSettings() {
     else if (k == "companion") s.companion = toBool(v, true);
     else if (k == "voicePitch") s.voicePitch = std::clamp(toInt(v, 100), 50, 200);
     else if (k == "voiceRate") s.voiceRate = std::clamp(toInt(v, 100), 50, 200);
-    else if (k == "character") s.character = std::clamp(toInt(v, 1), 0, 3);
+    else if (k == "character") s.character = std::clamp(toInt(v, 1), 0, 4);
+    else if (k == "ver") s.ver = toInt(v, 0);
     else if (k == "mode") s.mode = std::clamp(toInt(v, 2), 0, 2);
     else if (k == "picKey") s.picKey = toBool(v, true);
     else if (k == "closeMenu") s.closeMenu = toBool(v, true);
@@ -363,6 +367,7 @@ void loadSettings() {
     else if (k == "friendY") s.friendY = std::clamp(toInt(v, 40), 0, 100);
     else if (k == "friendSize") s.friendSize = std::clamp(toInt(v, 100), 50, 200);
   }
+  if (s.ver < 2) s.character = 4; // upgrade: switch to the new waifu stickers once
   if (!s.apiKey.empty() && s.keys[std::clamp(s.provider, 0, 6)].empty()) s.keys[std::clamp(s.provider, 0, 6)] = s.apiKey;
   if (!s.voiceKey.empty() && s.keys[2].empty()) s.keys[2] = s.voiceKey;
   s.apiKey.clear();
@@ -1895,15 +1900,111 @@ void drawBlocky(CmdList &v, const Settings &st, float cx, float cy, float k, dou
   drawEmotionFx(v, hx + 5.0f * u, hy - 3.0f * u, k, t, emo);
 }
 
+// ---- Built-in waifu stickers (16 faces) ----
+std::string g_wfId[16];
+int g_wfW = 280, g_wfH = 302;
+std::atomic<bool> g_wfReady{false};
+
+void loadWaifu() {
+  int ok = 0;
+  for (int i = 0; i < 16 && !g_shuttingDown.load(); ++i) {
+    int w = 0, h = 0, comp = 0;
+    unsigned char *raw = stbi_load_from_memory(waifu::kImgs[i].data, static_cast<int>(waifu::kImgs[i].size), &w, &h, &comp, 4);
+    if (!raw) continue;
+    std::vector<unsigned char> px(raw, raw + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    stbi_image_free(raw);
+    const std::string id = "ai_chat.waifu." + std::to_string(i) + "." + std::to_string(++g_picGen);
+    if (pl::modmenu::registerImage(id, px, w, h)) {
+      g_wfId[i] = id;
+      g_wfW = w;
+      g_wfH = h;
+      ++ok;
+    }
+  }
+  g_wfReady = ok == 16;
+}
+
+// Which sticker shows which feeling (0-based index into the pack's first 16).
+int waifuFor(int emo, double t) {
+  switch (emo) {
+  case EmoHappy: return 1;
+  case EmoSad: return 6;
+  case EmoSurprised: return 10;
+  case EmoAngry: return 15;
+  case EmoLove: return 7;
+  case EmoScared: return 11;
+  case EmoLaugh: return 8;
+  case EmoShy: return std::fmod(t, 5.0) < 2.6 ? 5 : 12;
+  case EmoThinking: return 13;
+  case EmoWink: return 4;
+  case EmoSleepy: return 3;
+  case EmoExcited: return 14;
+  case EmoSmug: return 9;
+  case EmoCry: return 6;
+  case EmoPout: return 2;
+  default: return 0;
+  }
+}
+
+void drawWaifu(CmdList &v, float cx, float cy, float k, double t, int emo, bool talking) {
+  static int cur = 0, prev = 0;
+  static double switchT = -10.0;
+  const int want = waifuFor(emo, t);
+  if (want != cur) {
+    prev = cur;
+    cur = want;
+    switchT = t;
+  }
+  const float ft = static_cast<float>(t);
+  const float aspect = static_cast<float>(g_wfW) / static_cast<float>(std::max(1, g_wfH));
+  const float h = 250.0f * k, w = h * aspect;
+  const float since = static_cast<float>(t - switchT);
+  const float pop = since < 0.4f ? std::sin(std::min(1.0f, since / 0.4f) * 3.14159f) * (1.0f - since / 0.4f) * 0.16f : 0.0f;
+
+  const bool glad = emo == EmoHappy || emo == EmoLaugh || emo == EmoExcited || emo == EmoWink;
+  float hop = 0.0f, dx = 0.0f, breath = 0.025f * std::sin(ft * 2.2f);
+  if (glad) hop = std::fabs(std::sin(ft * (emo == EmoExcited ? 7.0f : 4.6f))) * (emo == EmoExcited ? 16.0f : 9.0f) * k;
+  if (emo == EmoAngry || emo == EmoPout) dx = std::sin(ft * 38.0f) * 2.2f * k;
+  if (emo == EmoScared || emo == EmoCry) dx = std::sin(ft * 50.0f) * 1.8f * k;
+  if (emo == EmoLove || emo == EmoShy) breath = 0.045f * std::sin(ft * 5.0f);
+  if (emo == EmoSleepy) { breath = 0.05f * std::sin(ft * 1.1f); dx = std::sin(ft * 0.9f) * 5.0f * k; }
+  if (emo == EmoThinking) dx = std::sin(ft * 1.3f) * 4.0f * k;
+  if (emo == EmoSmug) dx = std::sin(ft * 1.6f) * 3.0f * k;
+  const float talk = talking ? 0.05f * std::sin(ft * 16.0f) : 0.0f;
+  const float pulse = breath + talk + pop + gSquash;
+  const float w2 = w * (1.0f - pulse * 0.6f), h2 = h * (1.0f + pulse);
+  const float bottom = cy + 119.0f * k + gHop * k;
+  const float top = bottom - h2 - hop;
+  const float air = std::max(0.0f, -gHop * k) + hop;
+  dRect(v, cx - w * 0.3f, cy + 117 * k, w * 0.6f * (1.0f - std::min(0.3f, air / (300.0f * k))), 9 * k, 4.5f * k, 0x33000000u);
+  auto put = [&](int idx, float a) {
+    if (g_wfId[idx].empty()) return;
+    DrawCmd c;
+    c.type = DrawType::Image;
+    c.x = cx - w2 / 2 + dx;
+    c.y = top;
+    c.w = w2;
+    c.h = h2;
+    c.color = fadeColor(0xFFFFFFFFu, a);
+    c.imageId = g_wfId[idx];
+    v.push_back(std::move(c));
+  };
+  const float fade = std::clamp(since / 0.16f, 0.0f, 1.0f);
+  if (fade < 1.0f && prev != cur) put(prev, 1.0f - fade);
+  put(cur, fade < 1.0f && prev != cur ? fade : 1.0f);
+}
+
 void drawFriend(CmdList &v, const Settings &st, float cx, float cy, float k, double t, int emo,
                 bool talking) {
   const bool picture = st.character == 2 && anyPictureReady();
+  const bool waifu = st.character == 4 && g_wfReady.load();
   cx += gSway * k;
   if (st.mode == 1) { // little translucent bee wings behind her back
-    const float torso = st.character == 0 ? 10.0f : st.character == 2 ? 30.0f : 36.0f;
+    const float torso = st.character == 0 ? 10.0f : (st.character == 2 || st.character == 4) ? 30.0f : 36.0f;
     drawWings(v, cx, cy + torso * k, k, t, g_walking.load());
   }
-  if (picture) drawPicture(v, st, cx, cy, k, t, emo, talking);
+  if (waifu) drawWaifu(v, cx, cy, k, t, emo, talking);
+  else if (picture) drawPicture(v, st, cx, cy, k, t, emo, talking);
   else if (st.character == 3) drawBlocky(v, st, cx, cy + gHop * k, k, t, emo, talking);
   else if (st.character == 0) drawGhost(v, cx, cy + gHop * k, k, t, emo, talking);
   else drawGirl(v, st, cx, cy + gHop * k, k, t, emo, talking);
@@ -2378,7 +2479,7 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
       const float bw = std::min(maxW, static_cast<float>(longest) * bs * 0.55f + 24.0f);
       const float lh = bs * 1.3f;
       const float bh = static_cast<float>(lines.size()) * lh + 16.0f;
-      const float headTop = fy - (s.character == 2 ? 115.0f : s.character == 3 ? 62.0f : girl ? 78.0f : 58.0f) * fk - 14.0f;
+      const float headTop = fy - (s.character == 4 ? 138.0f : s.character == 2 ? 115.0f : s.character == 3 ? 62.0f : girl ? 78.0f : 58.0f) * fk - 14.0f;
       const float bx = std::clamp(fx - bw / 2, 8.0f, W - bw - 8.0f);
       const float by = std::max(8.0f, headTop - bh - 12.0f);
       dRect(v, bx - 2, by - 2, bw + 4, bh + 4, 16, fadeColor(rawBorder, alpha * (0.4f + 0.6f * gUiAlpha)));
@@ -3757,7 +3858,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "companion") g_settings.companion = toBool(value, true);
     else if (key == "voicePitch") g_settings.voicePitch = std::clamp(toInt(value, 100), 50, 200);
     else if (key == "voiceRate") g_settings.voiceRate = std::clamp(toInt(value, 100), 50, 200);
-    else if (key == "character") g_settings.character = std::clamp(toInt(value, 1), 0, 3);
+    else if (key == "character") g_settings.character = std::clamp(toInt(value, 1), 0, 4);
     else if (key == "mode") g_settings.mode = std::clamp(toInt(value, 2), 0, 2);
     else if (key == "picKey") g_settings.picKey = toBool(value, true);
     else if (key == "closeMenu") g_settings.closeMenu = toBool(value, true);
@@ -3791,6 +3892,14 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
       }
       for (int i = 0; i < 6 && !g_shuttingDown.load(); ++i) loadPictureFile(i, rb);
     });
+  }
+  if (key == "presetWaifu") {
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_settings.character = 4;
+    }
+    saveSettings();
+    addDisplay(false, "Waifu stickers on!");
   }
   if (key == "presetBlock") {
     {
@@ -3890,6 +3999,7 @@ public:
     loadSettings();
     {
       std::lock_guard<std::mutex> wl(g_mutex);
+      g_workers.emplace_back([]() { loadWaifu(); });
       g_workers.emplace_back([]() {
         bool rb;
         {
@@ -4043,8 +4153,9 @@ public:
             .defaultEnabled(false)
             .hideInHudEditor(true)
             .config("character", "Character", ConfigType::Radio,
-                    std::to_string(s.character), "Ghost,Chibi girl,My picture,Blocky (game style)")
+                    std::to_string(s.character), "Ghost,Chibi girl,My picture,Blocky (game style),Waifu stickers (cute)")
             .config("preset", "Apply doll look (pastel maid, cat ears)", ConfigType::Button, "true")
+            .config("presetWaifu", "Use waifu stickers (big, cute, 16 faces)", ConfigType::Button, "true")
             .config("presetBlock", "Apply blocky game look (pastel maid)", ConfigType::Button, "true")
             .config("pickPic0", "Picture: normal (gallery)", ConfigType::Button, "true")
             .config("pickPic1", "Picture: happy", ConfigType::Button, "true")
