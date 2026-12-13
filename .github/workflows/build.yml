@@ -1,4 +1,4 @@
-name: Build AI Chat module
+name: Build Levi packs
 
 on:
   push:
@@ -35,3 +35,33 @@ jobs:
         with:
           name: ai-chat-levipack
           path: dist/ai-chat.levipack
+
+      - name: Package AI Imagine
+        run: |
+          mkdir -p dist/ai-imagine
+          cp build/out/libai_imagine.so dist/ai-imagine/
+          cp manifest_imagine.json dist/ai-imagine/manifest.json
+          cd dist/ai-imagine
+          zip -r ../ai-imagine.levipack manifest.json libai_imagine.so
+          cd ..
+          unzip -l ai-imagine.levipack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-imagine-levipack
+          path: dist/ai-imagine.levipack
+
+      - name: Package Friends Chat
+        run: |
+          mkdir -p dist/friends-chat
+          cp build/out/liblevi_chat.so dist/friends-chat/
+          cp manifest_chat.json dist/friends-chat/manifest.json
+          cd dist/friends-chat
+          zip -r ../friends-chat.levipack manifest.json liblevi_chat.so
+          cd ..
+          unzip -l friends-chat.levipack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: friends-chat-levipack
+          path: dist/friends-chat.levipack
