@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <deque>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -47,6 +48,7 @@ namespace {
 constexpr const char *kTag = "LeviAiChat";
 constexpr const char *kModuleId = "ai_chat.module";        // chat screen
 constexpr const char *kSettingsId = "ai_chat.settings";
+constexpr const char *kMusicId = "ai_chat.music";       // music player
 constexpr const char *kStyleId = "ai_chat.style";       // look of your friend + theme    // settings screen (API key etc.)
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__)
@@ -61,6 +63,12 @@ struct Settings {
   std::string apiKey;   // legacy (old versions); migrated into keys[]
   std::string voiceKey; // legacy
   std::string keys[7];  // one saved key per provider, so switching is smooth
+  int musicVol = 35;       // music player volume (separate from the game)
+  bool musicShuffle = false;
+  bool musicHud = true;    // show music buttons next to the friend
+  std::string radioUrl;    // optional internet radio stream
+  std::string jamendoId;   // optional free Jamendo client id (more songs in search)
+  std::string musicQuery;  // search text typed in the menu
   bool autoReact = false; // friend watches the screen and reacts by herself
   int reactEvery = 40;    // seconds between checks
   int opacity = 70;     // chat box opacity %
@@ -300,6 +308,11 @@ void saveSettings() {
   f << "model=" << encodeLine(s.model) << "\n";
   f << "persona=" << encodeLine(s.persona) << "\n";
   f << "ver=2\n";
+  f << "musicVol=" << s.musicVol << "\n";
+  f << "musicShuffle=" << (s.musicShuffle ? 1 : 0) << "\n";
+  f << "musicHud=" << (s.musicHud ? 1 : 0) << "\n";
+  f << "radioUrl=" << encodeLine(s.radioUrl) << "\n";
+  f << "jamendoId=" << encodeLine(s.jamendoId) << "\n";
   f << "textSize=" << s.textSize << "\n";
   f << "posX=" << s.posX << "\n";
   f << "posY=" << s.posY << "\n";
@@ -351,6 +364,11 @@ void loadSettings() {
     else if (k == "voiceRate") s.voiceRate = std::clamp(toInt(v, 100), 50, 200);
     else if (k == "character") s.character = std::clamp(toInt(v, 1), 0, 4);
     else if (k == "ver") s.ver = toInt(v, 0);
+    else if (k == "musicVol") s.musicVol = std::clamp(toInt(v, 35), 0, 100);
+    else if (k == "musicShuffle") s.musicShuffle = toInt(v, 0) != 0;
+    else if (k == "musicHud") s.musicHud = toInt(v, 1) != 0;
+    else if (k == "radioUrl") s.radioUrl = v;
+    else if (k == "jamendoId") s.jamendoId = v;
     else if (k == "mode") s.mode = std::clamp(toInt(v, 2), 0, 2);
     else if (k == "picKey") s.picKey = toBool(v, true);
     else if (k == "closeMenu") s.closeMenu = toBool(v, true);
@@ -388,7 +406,7 @@ struct HttpResult {
 
 HttpResult httpPost(const std::string &url,
                     const std::vector<std::pair<std::string, std::string>> &headers,
-                    const std::string &body) {
+                    const std::string &body, bool get = false) {
   HttpResult result;
   if (!g_vm) {
     result.error = "JavaVM not available";
@@ -460,10 +478,10 @@ HttpResult httpPost(const std::string &url,
     jmethodID disconnect = env->GetMethodID(cHttp, "disconnect", "()V");
     if (failed("HttpURLConnection methods")) break;
 
-    env->CallVoidMethod(conn, setMethod, env->NewStringUTF("POST"));
+    env->CallVoidMethod(conn, setMethod, env->NewStringUTF(get ? "GET" : "POST"));
     env->CallVoidMethod(conn, setConnTimeout, 15000);
     env->CallVoidMethod(conn, setReadTimeout, 60000);
-    env->CallVoidMethod(conn, setDoOutput, JNI_TRUE);
+    if (!get) env->CallVoidMethod(conn, setDoOutput, JNI_TRUE);
     if (failed("setup")) break;
     for (const auto &h : headers) {
       env->CallVoidMethod(conn, setProp, env->NewStringUTF(h.first.c_str()),
@@ -472,17 +490,19 @@ HttpResult httpPost(const std::string &url,
     if (failed("headers")) break;
 
     // Write the request body (raw UTF-8 bytes).
-    jobject out = env->CallObjectMethod(conn, getOut);
-    if (failed("connect") || !out) break;
-    jclass cOut = env->FindClass("java/io/OutputStream");
-    jmethodID outWrite = env->GetMethodID(cOut, "write", "([B)V");
-    jmethodID outClose = env->GetMethodID(cOut, "close", "()V");
-    jbyteArray bodyBytes = env->NewByteArray(static_cast<jsize>(body.size()));
-    env->SetByteArrayRegion(bodyBytes, 0, static_cast<jsize>(body.size()),
-                            reinterpret_cast<const jbyte *>(body.data()));
-    env->CallVoidMethod(out, outWrite, bodyBytes);
-    env->CallVoidMethod(out, outClose);
-    if (failed("send")) break;
+    if (!get) {
+      jobject out = env->CallObjectMethod(conn, getOut);
+      if (failed("connect") || !out) break;
+      jclass cOut = env->FindClass("java/io/OutputStream");
+      jmethodID outWrite = env->GetMethodID(cOut, "write", "([B)V");
+      jmethodID outClose = env->GetMethodID(cOut, "close", "()V");
+      jbyteArray bodyBytes = env->NewByteArray(static_cast<jsize>(body.size()));
+      env->SetByteArrayRegion(bodyBytes, 0, static_cast<jsize>(body.size()),
+                              reinterpret_cast<const jbyte *>(body.data()));
+      env->CallVoidMethod(out, outWrite, bodyBytes);
+      env->CallVoidMethod(out, outClose);
+      if (failed("send")) break;
+    }
 
     result.status = env->CallIntMethod(conn, getCode);
     if (failed("response")) break;
@@ -2275,8 +2295,31 @@ void autoCorrectLastWord() {
   }
 }
 
+// ---- Music player state (engine is further down) ----
+struct Song { std::string file, title; };
+std::mutex g_musicMutex;
+std::vector<Song> g_songs;
+std::deque<int> g_musicCmds; // 1 play/pause 2 next 3 prev 4 stop 5 volume 6 radio 7 remove current 8 clear all 9 added
+std::string g_musicTitle;
+struct Res { std::string title, artist, url; };
+std::vector<Res> g_results;
+bool g_resultsOpen = false;
+std::atomic<bool> g_searchBusy{false}, g_searchMode{false};
+std::string g_searchMsg;
+Res g_playReq;
+std::atomic<bool> g_musicPlaying{false};
+std::atomic<int> g_musicCount{0};
+void musicCmd(int c) {
+  std::lock_guard<std::mutex> lock(g_musicMutex);
+  g_musicCmds.push_back(c);
+}
+std::string musicTitleNow() {
+  std::lock_guard<std::mutex> lock(g_musicMutex);
+  return g_musicTitle;
+}
+
 struct CompactLayout {
-  Rect bar, barSend, barClose, friendHit, pillChat, pillHist, pillLook, pillMic, chip[3];
+  Rect bar, barSend, barClose, friendHit, pillChat, pillHist, pillLook, pillMic, pillMus[6], resRow[8], chip[3];
   float cx, cy, k, groundY;
 };
 CompactLayout compactLayout(const Settings &s, float W, float H) {
@@ -2298,6 +2341,15 @@ CompactLayout compactLayout(const Settings &s, float W, float H) {
   L.pillHist.x = L.cx + 2;
   L.pillLook = {L.cx - 128, py + 36, 150, 30};
   L.pillMic = {L.cx + 28, py + 36, 100, 30};
+  {
+    const float bwid[6] = {50, 50, 62, 50, 48, 48};
+    const float total = 50 + 50 + 62 + 50 + 48 + 48 + 5 * 4;
+    const float mx = std::min(L.cx - 132, W - 8 - total), my = py + 72;
+    float x = std::max(4.0f, mx);
+    for (int i = 0; i < 6; ++i) { L.pillMus[i] = {x, my, bwid[i], 30}; x += bwid[i] + 4; }
+    const float rw = std::min(380.0f, W * 0.5f), rx = 12, ry = std::max(10.0f, H * 0.2f);
+    for (int i = 0; i < 8; ++i) L.resRow[i] = {rx, ry + static_cast<float>(i) * 38, rw, 34};
+  }
   const float bw = std::min(W * 0.74f, 860.0f);
   L.bar = {(W - bw) / 2, std::max(8.0f, H * 0.04f), bw, 56};
   L.barClose = {L.bar.x + L.bar.w - 56, L.bar.y + 8, 48, 40};
@@ -2469,6 +2521,37 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
                g_looking.load() ? "Looking..." : (g_lookKeep.load() ? "Screen ON (tap=off)" : "Look at screen"), 14);
     drawButton(v, L.pillMic, g_listening.load() ? 0xFFE5484Du : th.accent, 0xFFFFFFFFu,
                g_listening.load() ? "Stop" : "Mic", 15);
+    if (s.musicHud) {
+      const bool pl = g_musicPlaying.load();
+      drawButton(v, L.pillMus[0], th.accent, 0xFFFFFFFFu, g_searchBusy.load() ? "..." : "Find", 13);
+      drawButton(v, L.pillMus[1], th.border, 0xFFFFFFFFu, "Prev", 13);
+      drawButton(v, L.pillMus[2], pl ? 0xFF3DBE7Au : th.accent, 0xFFFFFFFFu, pl ? "Pause" : "Play", 13);
+      drawButton(v, L.pillMus[3], th.border, 0xFFFFFFFFu, "Next", 13);
+      drawButton(v, L.pillMus[4], th.border, 0xFFFFFFFFu, "Vol-", 13);
+      drawButton(v, L.pillMus[5], th.border, 0xFFFFFFFFu, "Vol+", 13);
+      std::string mt = musicTitleNow();
+      if (mt.size() > 34) mt = mt.substr(0, 33) + "~";
+      dText(v, L.pillMus[0].x + 2, L.pillMus[0].y + 36, 14, 0xFFFFFFFFu, (pl ? "Now: " : "Music: ") + mt + "  (" + std::to_string(s.musicVol) + "%)");
+    }
+    {
+      std::vector<Res> rs;
+      bool open;
+      std::string msg;
+      {
+        std::lock_guard<std::mutex> lock(g_musicMutex);
+        rs = g_results;
+        open = g_resultsOpen;
+        msg = g_searchMsg;
+      }
+      if (open) {
+        drawButton(v, L.resRow[0], 0xFFE5484Du, 0xFFFFFFFFu, g_searchBusy.load() ? "Searching..." : (rs.empty() ? (msg.empty() ? "No songs found - tap to close" : msg) : "Tap a song to play  (tap here to close)"), 15);
+        for (size_t i = 0; i < rs.size() && i < 7; ++i) {
+          std::string tt = rs[i].title + (rs[i].artist.empty() ? "" : " - " + rs[i].artist);
+          if (tt.size() > 38) tt = tt.substr(0, 37) + "~";
+          drawButton(v, L.resRow[i + 1], th.accent, 0xFFFFFFFFu, std::to_string(i + 1) + ". " + tt, 14);
+        }
+      }
+    }
 
     // speech bubble above her head
     std::string text;
@@ -2523,7 +2606,7 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
     dRect(v, L.bar.x, L.bar.y, L.bar.w, L.bar.h, 18, th.input);
     const size_t fit = static_cast<size_t>(std::max(8.0f, (L.barSend.x - L.bar.x - 30) / 10.0f));
     if (pending.empty()) {
-      dText(v, L.bar.x + 16, L.bar.y + 36, 20, th.hint, "Type your message...");
+      dText(v, L.bar.x + 16, L.bar.y + 36, 20, th.hint, g_searchMode.load() ? "Search a song or artist..." : "Type your message...");
     } else {
       std::string shown = tailFit(pending, fit);
       if (std::fmod(t, 1.0) < 0.5) shown += "|";
@@ -3326,6 +3409,417 @@ void startSend(bool fromMenu = true) {
   });
 }
 
+// ---- Music player: plays the songs you add, with its own volume ----
+std::string musicDir() {
+  if (g_settingsPath.empty()) return {};
+  return (std::filesystem::path(g_settingsPath).parent_path() / "music").string();
+}
+void savePlaylist() {
+  const std::string dir = musicDir();
+  if (dir.empty()) return;
+  std::ofstream f(std::filesystem::path(dir) / "list.txt", std::ios::trunc);
+  std::lock_guard<std::mutex> lock(g_musicMutex);
+  for (const auto &sg : g_songs) f << sg.file << "\t" << sg.title << "\n";
+  g_musicCount = static_cast<int>(g_songs.size());
+}
+void loadPlaylist() {
+  const std::string dir = musicDir();
+  if (dir.empty()) return;
+  std::ifstream f(std::filesystem::path(dir) / "list.txt");
+  std::string line;
+  std::lock_guard<std::mutex> lock(g_musicMutex);
+  g_songs.clear();
+  while (std::getline(f, line)) {
+    const size_t t = line.find('\t');
+    if (t == std::string::npos) continue;
+    Song sg{line.substr(0, t), line.substr(t + 1)};
+    if (std::filesystem::exists(sg.file)) g_songs.push_back(sg);
+  }
+  g_musicCount = static_cast<int>(g_songs.size());
+}
+void musicNote(const std::string &m) { addDisplay(false, "[Music] " + m); }
+
+void addSongFromPhone() {
+  pl::input::openDocument("audio/*", [](const pl::input::DocumentResult &r) {
+    if (!r.success) return;
+    const std::string dir = musicDir();
+    if (dir.empty()) return;
+    try {
+      std::filesystem::create_directories(dir);
+    } catch (...) {
+    }
+    std::string name = r.displayName.empty() ? "Song" : r.displayName;
+    std::string ext = ".mp3", title = name;
+    const size_t dot = name.rfind('.');
+    if (dot != std::string::npos && name.size() - dot <= 6) {
+      ext = name.substr(dot);
+      title = name.substr(0, dot);
+    }
+    if (title.size() > 60) title.resize(60);
+    const std::string dest = (std::filesystem::path(dir) / ("s" + std::to_string(static_cast<long long>(nowSec() * 1000.0)) + ext)).string();
+    {
+      std::ifstream in(r.path, std::ios::binary); // deleted after this callback: copy now
+      std::ofstream out(dest, std::ios::binary | std::ios::trunc);
+      if (!in || !out) {
+        musicNote("Couldn't read that song.");
+        return;
+      }
+      out << in.rdbuf();
+    }
+    {
+      std::lock_guard<std::mutex> lock(g_musicMutex);
+      g_songs.push_back({dest, title});
+    }
+    savePlaylist();
+    musicCmd(9);
+    musicNote("Added: " + title + " (" + std::to_string(g_musicCount.load()) + " songs). Tap Add again for more.");
+  });
+}
+
+// ---- Search free music online (Audius + optional Jamendo) and play it ----
+std::string urlEncode(const std::string &t) {
+  static const char *hex = "0123456789ABCDEF";
+  std::string o;
+  for (unsigned char c : t) {
+    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += static_cast<char>(c);
+    else if (c == ' ') o += "%20";
+    else { o += '%'; o += hex[c >> 4]; o += hex[c & 15]; }
+  }
+  return o;
+}
+
+void musicSearch(const std::string &query) {
+  if (g_searchBusy.exchange(true)) return;
+  {
+    std::lock_guard<std::mutex> lock(g_musicMutex);
+    g_results.clear();
+    g_resultsOpen = true;
+    g_searchMsg.clear();
+  }
+  std::string jam;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    jam = trim(g_settings.jamendoId);
+  }
+  std::vector<Res> out;
+  const std::string q = urlEncode(query);
+  const std::vector<std::pair<std::string, std::string>> hdr = {{"Accept", "application/json"}};
+  // Audius (free, no key)
+  {
+    const HttpResult r = httpPost("https://api.audius.co/v1/tracks/search?query=" + q + "&limit=8&app_name=LeviAiChat", hdr, "", true);
+    if (r.error.empty() && r.status >= 200 && r.status < 300) {
+      const std::string &b = r.body;
+      size_t pos = 0;
+      while (out.size() < 8 && (pos = b.find("\"title\":\"", pos)) != std::string::npos) {
+        // track id = closest "id":"..." before the title
+        const size_t idp = b.rfind("\"id\":\"", pos);
+        std::string id, title, artist;
+        if (idp != std::string::npos) {
+          const size_t e = b.find('"', idp + 6);
+          if (e != std::string::npos) id = b.substr(idp + 6, e - idp - 6);
+        }
+        extractJsonString(b.substr(pos, 400), "title", title);
+        const size_t np = b.find("\"name\":\"", pos);
+        if (np != std::string::npos && np - pos < 3000) extractJsonString(b.substr(np, 200), "name", artist);
+        pos += 9;
+        if (id.empty() || title.empty() || id.size() > 16) continue;
+        bool dup = false;
+        for (const auto &o : out) dup = dup || o.url.find("/" + id + "/") != std::string::npos;
+        if (dup) continue;
+        out.push_back({title, artist, "https://api.audius.co/v1/tracks/" + id + "/stream?app_name=LeviAiChat"});
+      }
+    }
+  }
+  // Jamendo (free Creative Commons music) if the user added a client id
+  if (!jam.empty()) {
+    const HttpResult r = httpPost("https://api.jamendo.com/v3.0/tracks/?client_id=" + urlEncode(jam) + "&format=json&limit=6&audioformat=mp32&search=" + q, hdr, "", true);
+    if (r.error.empty() && r.status >= 200 && r.status < 300) {
+      const std::string &b = r.body;
+      size_t pos = 0;
+      while ((pos = b.find("{\"id\":\"", pos)) != std::string::npos) {
+        size_t nx = b.find("{\"id\":\"", pos + 5);
+        if (nx == std::string::npos) nx = b.size();
+        const std::string chunk = b.substr(pos, nx - pos);
+        pos = nx;
+        std::string name, artist, audio;
+        extractJsonString(chunk, "name", name);
+        extractJsonString(chunk, "artist_name", artist);
+        extractJsonString(chunk, "audio", audio);
+        if (!name.empty() && audio.rfind("http", 0) == 0) out.push_back({name, artist, audio});
+        if (out.size() >= 14) break;
+      }
+    }
+  }
+  if (out.size() > 7) out.resize(7);
+  {
+    std::lock_guard<std::mutex> lock(g_musicMutex);
+    g_results = out;
+    g_searchMsg = out.empty() ? "Nothing found / no internet - tap to close" : "";
+  }
+  g_searchBusy = false;
+}
+
+
+void musicLoop() {
+  bool attached = false;
+  JNIEnv *env = attachEnv(attached);
+  if (!env) return;
+  auto clearEx = [&]() { if (env->ExceptionCheck()) env->ExceptionClear(); };
+  jclass local = env->FindClass("android/media/MediaPlayer");
+  clearEx();
+  if (!local) { if (attached) g_vm->DetachCurrentThread(); return; }
+  jclass mpc = static_cast<jclass>(env->NewGlobalRef(local));
+  env->DeleteLocalRef(local);
+  const jmethodID ctor = env->GetMethodID(mpc, "<init>", "()V");
+  const jmethodID setDS = env->GetMethodID(mpc, "setDataSource", "(Ljava/lang/String;)V");
+  const jmethodID prepare = env->GetMethodID(mpc, "prepare", "()V");
+  const jmethodID start = env->GetMethodID(mpc, "start", "()V");
+  const jmethodID pause = env->GetMethodID(mpc, "pause", "()V");
+  const jmethodID stop = env->GetMethodID(mpc, "stop", "()V");
+  const jmethodID release = env->GetMethodID(mpc, "release", "()V");
+  const jmethodID setVol = env->GetMethodID(mpc, "setVolume", "(FF)V");
+  const jmethodID isPl = env->GetMethodID(mpc, "isPlaying", "()Z");
+  clearEx();
+  jobject mp = nullptr;
+  bool paused = false, radio = false;
+  int idx = -1, resIdx = -1;
+  auto gain = [&]() {
+    int v;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      v = g_settings.musicVol;
+    }
+    const float f = static_cast<float>(v) / 100.0f;
+    return f * f;
+  };
+  auto killMp = [&]() {
+    if (mp) {
+      env->CallVoidMethod(mp, stop);
+      clearEx();
+      env->CallVoidMethod(mp, release);
+      clearEx();
+      env->DeleteGlobalRef(mp);
+      mp = nullptr;
+    }
+    g_musicPlaying = false;
+    paused = false;
+  };
+  auto playSource = [&](const std::string &src, const std::string &title) -> bool {
+    killMp();
+    if (!ctor || !setDS || !prepare || !start || !setVol) return false;
+    env->PushLocalFrame(16);
+    jobject loc = env->NewObject(mpc, ctor);
+    clearEx();
+    bool ok = false;
+    if (loc) {
+      mp = env->NewGlobalRef(loc);
+      jstring js = env->NewStringUTF(src.c_str());
+      env->CallVoidMethod(mp, setDS, js);
+      if (!env->ExceptionCheck()) {
+        env->CallVoidMethod(mp, prepare);
+        if (!env->ExceptionCheck()) {
+          const float g = gain();
+          env->CallVoidMethod(mp, setVol, g, g);
+          env->CallVoidMethod(mp, start);
+          ok = !env->ExceptionCheck();
+        }
+      }
+      clearEx();
+    }
+    env->PopLocalFrame(nullptr);
+    if (!ok) {
+      killMp();
+      return false;
+    }
+    g_musicPlaying = true;
+    paused = false;
+    std::lock_guard<std::mutex> lock(g_musicMutex);
+    g_musicTitle = title;
+    return true;
+  };
+  auto songCount = [&]() { std::lock_guard<std::mutex> lock(g_musicMutex); return static_cast<int>(g_songs.size()); };
+  auto playIdx = [&](int i) {
+    Song sg;
+    {
+      std::lock_guard<std::mutex> lock(g_musicMutex);
+      if (i < 0 || i >= static_cast<int>(g_songs.size())) return false;
+      sg = g_songs[static_cast<size_t>(i)];
+    }
+    radio = false;
+    idx = i;
+    if (playSource(sg.file, sg.title)) return true;
+    musicNote("Couldn't play: " + sg.title + " (unsupported file?)");
+    return false;
+  };
+  auto step = [&](int dir) {
+    const int n = songCount();
+    if (n == 0) { killMp(); return; }
+    bool shuf;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      shuf = g_settings.musicShuffle;
+    }
+    int nxt;
+    if (shuf && n > 1 && dir > 0) {
+      nxt = static_cast<int>(nowSec() * 1000.0) % n;
+      if (nxt == idx) nxt = (nxt + 1) % n;
+    } else {
+      nxt = ((idx < 0 ? (dir > 0 ? -1 : 0) : idx) + dir + n) % n;
+    }
+    for (int tries = 0; tries < n; ++tries) {
+      if (playIdx(nxt)) return;
+      nxt = (nxt + 1) % n;
+    }
+  };
+
+  while (!g_shuttingDown.load()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    int cmd = 0;
+    {
+      std::lock_guard<std::mutex> lock(g_musicMutex);
+      if (!g_musicCmds.empty()) {
+        cmd = g_musicCmds.front();
+        g_musicCmds.pop_front();
+      }
+    }
+    if (cmd >= 100) {
+      Res rq;
+      {
+        std::lock_guard<std::mutex> lock(g_musicMutex);
+        rq = g_playReq;
+      }
+      resIdx = cmd - 100;
+      radio = true;
+      musicNote("Loading: " + rq.title + "...");
+      if (!playSource(rq.url, rq.title + (rq.artist.empty() ? "" : " - " + rq.artist))) {
+        radio = false;
+        resIdx = -1;
+        musicNote("Couldn't stream that one. Try another.");
+      }
+    } else if (cmd == 1) {
+      if (!mp) {
+        if (songCount() == 0) musicNote("No songs yet. Open Music Player in the menu and tap Add song.");
+        else step(1);
+      } else if (paused) {
+        env->CallVoidMethod(mp, start);
+        clearEx();
+        paused = false;
+        g_musicPlaying = true;
+      } else {
+        env->CallVoidMethod(mp, pause);
+        clearEx();
+        paused = true;
+        g_musicPlaying = false;
+      }
+    } else if (cmd == 2 || cmd == 3) {
+      if (radio && resIdx >= 0) { // walk through the search results
+        Res rq;
+        bool have = false;
+        const int ni = resIdx + (cmd == 2 ? 1 : -1);
+        {
+          std::lock_guard<std::mutex> lock(g_musicMutex);
+          if (ni >= 0 && ni < static_cast<int>(g_results.size())) { rq = g_results[static_cast<size_t>(ni)]; have = true; }
+        }
+        if (have) {
+          resIdx = ni;
+          if (!playSource(rq.url, rq.title + (rq.artist.empty() ? "" : " - " + rq.artist))) musicNote("Couldn't stream that one.");
+        }
+      } else if (radio) {
+        killMp();
+      } else {
+        step(cmd == 2 ? 1 : -1);
+      }
+    } else if (cmd == 4) {
+      killMp();
+      std::lock_guard<std::mutex> lock(g_musicMutex);
+      g_musicTitle.clear();
+    } else if (cmd == 5) {
+      if (mp && setVol) {
+        const float g = gain();
+        env->CallVoidMethod(mp, setVol, g, g);
+        clearEx();
+      }
+    } else if (cmd == 6) {
+      std::string url;
+      {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        url = trim(g_settings.radioUrl);
+      }
+      if (url.empty()) {
+        musicNote("Paste a radio stream link first (Music Player > Radio link).");
+      } else {
+        radio = true;
+        resIdx = -1;
+        musicNote("Connecting to radio...");
+        if (!playSource(url, "Radio")) {
+          radio = false;
+          musicNote("Radio didn't start. Check the link (it must be a direct stream URL).");
+        }
+      }
+    } else if (cmd == 7) {
+      std::string file;
+      {
+        std::lock_guard<std::mutex> lock(g_musicMutex);
+        if (idx >= 0 && idx < static_cast<int>(g_songs.size()) && !radio) {
+          file = g_songs[static_cast<size_t>(idx)].file;
+          g_songs.erase(g_songs.begin() + idx);
+        }
+      }
+      if (!file.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+        savePlaylist();
+        const bool wasPlaying = mp != nullptr;
+        killMp();
+        idx = -1;
+        if (wasPlaying) step(1);
+        musicNote("Removed.");
+      }
+    } else if (cmd == 8) {
+      killMp();
+      {
+        std::lock_guard<std::mutex> lock(g_musicMutex);
+        for (const auto &sg : g_songs) {
+          std::error_code ec;
+          std::filesystem::remove(sg.file, ec);
+        }
+        g_songs.clear();
+        g_musicTitle.clear();
+      }
+      idx = -1;
+      savePlaylist();
+      musicNote("Playlist cleared.");
+    } else if (cmd == 9) {
+      if (!mp && songCount() == 1) step(1);
+    }
+    if (mp && !paused && isPl) { // song finished? go to the next one
+      const jboolean playing = env->CallBooleanMethod(mp, isPl);
+      clearEx();
+      if (!playing) {
+        bool have = false;
+        Res rq;
+        if (radio && resIdx >= 0) { // a streamed song ended: play the next search result
+          std::lock_guard<std::mutex> lock(g_musicMutex);
+          if (resIdx + 1 < static_cast<int>(g_results.size())) { rq = g_results[static_cast<size_t>(resIdx + 1)]; have = true; }
+        }
+        if (have) {
+          ++resIdx;
+          if (!playSource(rq.url, rq.title + (rq.artist.empty() ? "" : " - " + rq.artist))) killMp();
+        } else if (radio) {
+          killMp();
+          musicNote("Stream ended.");
+        } else {
+          step(1);
+        }
+      }
+    }
+  }
+  killMp();
+  env->DeleteGlobalRef(mpc);
+  if (attached) g_vm->DetachCurrentThread();
+}
+
+
 // ---- Voice assistant: record the mic, turn speech into text with free Groq Whisper, send it ----
 void voiceWorker() {
   if (g_listening.exchange(true)) return;
@@ -3559,13 +4053,37 @@ void uiOpenBar() {
 
 void uiCloseBar() {
   g_barOpen = false;
+  g_searchMode = false;
   uiStopTyping();
+}
+
+void musicSearch(const std::string &query);
+
+void startMusicSearchBar() {
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_pendingMessage.clear();
+  }
+  g_searchMode = true;
+  uiOpenBar();
 }
 
 void uiSend() {
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (trim(g_pendingMessage).empty()) return; // nothing to send: keep typing
+  }
+  if (g_searchMode.exchange(false)) {
+    std::string q;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      q = trim(g_pendingMessage);
+      g_pendingMessage.clear();
+      g_workers.emplace_back([q]() { musicSearch(q); });
+    }
+    uiStopTyping();
+    g_barOpen = false;
+    return;
   }
   startSend(false);
   g_bubbleUntil = nowSec() + 30.0;
@@ -3678,6 +4196,31 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
         case 20: case 21: case 22:
           applySuggestion(target - 20);
           break;
+        case 30:
+        case 31: case 32: case 33: case 34: case 35: case 36: case 37: {
+          std::lock_guard<std::mutex> lock(g_musicMutex);
+          if (target == 30) {
+            g_resultsOpen = false;
+          } else if (target - 31 < static_cast<int>(g_results.size())) {
+            g_playReq = g_results[static_cast<size_t>(target - 31)];
+            g_musicCmds.push_back(100 + (target - 31)); // 100+i = play result i
+          }
+          break;
+        }
+        case 40: startMusicSearchBar(); break;
+        case 41: musicCmd(3); break;
+        case 42: musicCmd(1); break;
+        case 43: musicCmd(2); break;
+        case 44:
+        case 45: {
+          {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_settings.musicVol = std::clamp(g_settings.musicVol + (target == 45 ? 10 : -10), 0, 100);
+          }
+          saveSettings();
+          musicCmd(5);
+          break;
+        }
         case 14: // Mic
           if (g_listening.load()) {
             g_micStop = true;
@@ -3768,6 +4311,35 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
     else if (s.companion && L.pillHist.has(e.x, e.y)) target = 6;
     else if (s.companion && L.pillLook.has(e.x, e.y)) target = 13;
     else if (s.companion && L.pillMic.has(e.x, e.y)) target = 14;
+    else if (s.companion && s.musicHud &&
+             [&]() {
+               for (int i = 0; i < 6; ++i) {
+                 if (L.pillMus[i].has(e.x, e.y)) {
+                   target = 40 + i;
+                   return true;
+                 }
+               }
+               return false;
+             }()) {
+    }
+    else if ([&]() {
+               bool open;
+               size_t n;
+               {
+                 std::lock_guard<std::mutex> lock(g_musicMutex);
+                 open = g_resultsOpen;
+                 n = g_results.size();
+               }
+               if (!open) return false;
+               for (size_t i = 0; i < 8 && i <= n; ++i) {
+                 if (L.resRow[i].has(e.x, e.y)) {
+                   target = 30 + static_cast<int>(i);
+                   return true;
+                 }
+               }
+               return false;
+             }()) {
+    }
     else if (s.companion && L.pillChat.has(e.x, e.y)) target = 5;
     else if (s.companion && g_fk.load() > 0.0f) {
       const float k = g_fk.load(), fx = g_fx.load(), fy = g_fy.load();
@@ -3856,7 +4428,7 @@ void onToggle(std::string_view moduleId, bool enabled) {
 
 void onConfigChanged(std::string_view moduleId, std::string_view key,
                      std::string_view value) {
-  if (moduleId != kModuleId && moduleId != kSettingsId && moduleId != kStyleId) return;
+  if (moduleId != kModuleId && moduleId != kSettingsId && moduleId != kStyleId && moduleId != kMusicId) return;
 
   bool persist = true;
   {
@@ -3864,6 +4436,12 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     if (key == "provider") g_settings.provider = std::clamp(toInt(value, 0), 0, 6);
     else if (key == "apiKey") g_settings.apiKey = std::string(value);
     else if (key.size() == 4 && key.rfind("key", 0) == 0 && key[3] >= '0' && key[3] <= '6') g_settings.keys[key[3] - '0'] = std::string(value);
+    else if (key == "musicVol") g_settings.musicVol = std::clamp(toInt(value, 35), 0, 100);
+    else if (key == "musicShuffle") g_settings.musicShuffle = toBool(value, false);
+    else if (key == "musicHud") g_settings.musicHud = toBool(value, true);
+    else if (key == "radioUrl") g_settings.radioUrl = std::string(value);
+    else if (key == "jamendoId") g_settings.jamendoId = std::string(value);
+    else if (key == "musicQuery") { g_settings.musicQuery = std::string(value); persist = false; }
     else if (key == "autoReact") g_settings.autoReact = toBool(value, false);
     else if (key == "reactEvery") g_settings.reactEvery = std::clamp(toInt(value, 40), 15, 180);
     else if (key == "opacity") g_settings.opacity = std::clamp(toInt(value, 70), 10, 100);
@@ -3914,6 +4492,24 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
       for (int i = 0; i < 6 && !g_shuttingDown.load(); ++i) loadPictureFile(i, rb);
     });
   }
+  if (key == "musicAdd") addSongFromPhone();
+  else if (key == "musicPlay") musicCmd(1);
+  else if (key == "musicNext") musicCmd(2);
+  else if (key == "musicPrev") musicCmd(3);
+  else if (key == "musicStop") musicCmd(4);
+  else if (key == "musicRemove") musicCmd(7);
+  else if (key == "musicClear") musicCmd(8);
+  else if (key == "musicRadio") musicCmd(6);
+  else if (key == "musicSearch") {
+    std::string q;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      q = trim(g_settings.musicQuery);
+      if (!q.empty()) g_workers.emplace_back([q]() { musicSearch(q); });
+    }
+    if (q.empty()) musicNote("Type what to search first.");
+  }
+  else if (key == "musicVol") musicCmd(5);
   if (key == "presetWaifu") {
     {
       std::lock_guard<std::mutex> lock(g_mutex);
@@ -4020,6 +4616,8 @@ public:
     loadSettings();
     {
       std::lock_guard<std::mutex> wl(g_mutex);
+      loadPlaylist();
+      g_workers.emplace_back([]() { musicLoop(); });
       g_workers.emplace_back([]() { loadWaifu(); });
       g_workers.emplace_back([]() {
         bool rb;
@@ -4218,7 +4816,31 @@ public:
                     "Pastel pink,Lavender,Mint,Sky,Midnight")
             .onConfigChanged(onConfigChanged)
             .registerModule();
-    const bool ok = chatOk && settingsOk && styleOk;
+    const bool musicOk =
+        pl::modmenu::ModuleBuilder(kMusicId, "Music Player")
+            .description("Play your own songs while you play. Volume is separate from the game. "
+                         "The switch on this card does nothing.")
+            .defaultEnabled(false)
+            .hideInHudEditor(true)
+            .config("musicAdd", "Add a song from my phone (tap again for more)", ConfigType::Button, "true")
+            .config("musicQuery", "Search free music online (type a song/artist)", ConfigType::Text, s.musicQuery)
+            .config("musicSearch", "Search now (results show on the left of the screen)", ConfigType::Button, "true")
+            .config("jamendoId", "Jamendo client id (optional, free, adds more songs)", ConfigType::Text, s.jamendoId, "", "", "")
+            .config("musicPlay", "Play / Pause", ConfigType::Button, "true")
+            .config("musicPrev", "Previous song", ConfigType::Button, "true")
+            .config("musicNext", "Next song", ConfigType::Button, "true")
+            .config("musicStop", "Stop", ConfigType::Button, "true")
+            .config("musicVol", "Music volume (separate from game volume)", ConfigType::SliderInt,
+                    std::to_string(s.musicVol), "0", "100")
+            .config("musicShuffle", "Shuffle", ConfigType::Toggle, s.musicShuffle ? "true" : "false")
+            .config("musicHud", "Show music buttons next to my friend", ConfigType::Toggle, s.musicHud ? "true" : "false")
+            .config("radioUrl", "Internet radio link (optional, direct stream URL)", ConfigType::Text, s.radioUrl)
+            .config("musicRadio", "Play radio", ConfigType::Button, "true")
+            .config("musicRemove", "Remove the current song", ConfigType::Button, "true")
+            .config("musicClear", "Delete all songs", ConfigType::Button, "true")
+            .onConfigChanged(onConfigChanged)
+            .registerModule();
+    const bool ok = chatOk && settingsOk && styleOk && musicOk;
     LOGI("load: module registered = %d", ok ? 1 : 0);
     return ok;
   }
@@ -4250,6 +4872,7 @@ public:
     pl::modmenu::unregisterModule(kModuleId);
     pl::modmenu::unregisterModule(kSettingsId);
     pl::modmenu::unregisterModule(kStyleId);
+    pl::modmenu::unregisterModule(kMusicId);
     return true;
   }
 };
