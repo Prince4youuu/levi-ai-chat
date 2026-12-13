@@ -69,3 +69,39 @@ target_link_options(ai_chat PRIVATE -Wl,--unresolved-symbols=ignore-all)
 
 set_target_properties(ai_chat PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+# ---- second pack: AI Imagine (image generator) ----
+add_library(ai_imagine SHARED src/ImagineMod.cpp)
+target_include_directories(ai_imagine PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
+target_compile_definitions(ai_imagine PRIVATE FMT_HEADER_ONLY=1)
+target_compile_options(ai_imagine PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(ai_imagine PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(ai_imagine PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(ai_imagine PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(ai_imagine PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+# ---- third pack: Friends Chat ----
+add_library(levi_chat SHARED src/ChatRoomMod.cpp)
+target_include_directories(levi_chat PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
+target_compile_definitions(levi_chat PRIVATE FMT_HEADER_ONLY=1)
+target_compile_options(levi_chat PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(levi_chat PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(levi_chat PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(levi_chat PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(levi_chat PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
