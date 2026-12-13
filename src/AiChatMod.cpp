@@ -57,8 +57,9 @@ constexpr const char *kStyleId = "ai_chat.style";       // look of your friend +
 
 struct Settings {
   int provider = 0; // 0 Claude, 1 ChatGPT, 2 Groq, 3 Gemini, 4 OpenRouter, 5 Cerebras, 6 Mistral
-  std::string apiKey;
-  std::string voiceKey; // free Groq key used only for the mic (speech to text)
+  std::string apiKey;   // legacy (old versions); migrated into keys[]
+  std::string voiceKey; // legacy
+  std::string keys[7];  // one saved key per provider, so switching is smooth
   bool autoReact = false; // friend watches the screen and reacts by herself
   int reactEvery = 40;    // seconds between checks
   int opacity = 70;     // chat box opacity %
@@ -290,8 +291,7 @@ void saveSettings() {
   std::ofstream f(g_settingsPath, std::ios::trunc);
   if (!f) return;
   f << "provider=" << s.provider << "\n";
-  f << "apiKey=" << encodeLine(s.apiKey) << "\n";
-  f << "voiceKey=" << encodeLine(s.voiceKey) << "\n";
+  for (int i = 0; i < 7; ++i) f << "key" << i << "=" << encodeLine(s.keys[i]) << "\n";
   f << "opacity=" << s.opacity << "\n";
   f << "autoReact=" << (s.autoReact ? 1 : 0) << "\n";
   f << "reactEvery=" << s.reactEvery << "\n";
@@ -331,6 +331,7 @@ void loadSettings() {
     if (k == "provider") s.provider = std::clamp(toInt(v, 0), 0, 6);
     else if (k == "apiKey") s.apiKey = v;
     else if (k == "voiceKey") s.voiceKey = v;
+    else if (k.size() == 4 && k.rfind("key", 0) == 0 && k[3] >= '0' && k[3] <= '6') s.keys[k[3] - '0'] = v;
     else if (k == "autoReact") s.autoReact = toInt(v, 0) != 0;
     else if (k == "reactEvery") s.reactEvery = std::clamp(toInt(v, 40), 15, 180);
     else if (k == "opacity") s.opacity = std::clamp(toInt(v, 70), 10, 100);
@@ -362,6 +363,10 @@ void loadSettings() {
     else if (k == "friendY") s.friendY = std::clamp(toInt(v, 40), 0, 100);
     else if (k == "friendSize") s.friendSize = std::clamp(toInt(v, 100), 50, 200);
   }
+  if (!s.apiKey.empty() && s.keys[std::clamp(s.provider, 0, 6)].empty()) s.keys[std::clamp(s.provider, 0, 6)] = s.apiKey;
+  if (!s.voiceKey.empty() && s.keys[2].empty()) s.keys[2] = s.voiceKey;
+  s.apiKey.clear();
+  s.voiceKey.clear();
   std::lock_guard<std::mutex> lock(g_mutex);
   g_settings = s;
 }
@@ -2585,6 +2590,72 @@ JNIEnv *attachEnv(bool &attached) {
   return env;
 }
 
+bool g_voicePicked = false;
+// Pick a soft female-sounding voice from the phone's speech engine, if it has one.
+template <class F> void pickSweetVoice(JNIEnv *env, F &&clearEx) {
+  jclass ttsCls = env->GetObjectClass(g_tts);
+  jmethodID getVoices = env->GetMethodID(ttsCls, "getVoices", "()Ljava/util/Set;");
+  jmethodID setVoice = env->GetMethodID(ttsCls, "setVoice", "(Landroid/speech/tts/Voice;)I");
+  clearEx();
+  if (!getVoices || !setVoice) { g_voicePicked = true; return; }
+  jobject set = env->CallObjectMethod(g_tts, getVoices);
+  clearEx();
+  if (!set) return; // engine still starting: try again next time
+  env->PushLocalFrame(600);
+  jclass setCls = env->FindClass("java/util/Set");
+  jmethodID toArr = env->GetMethodID(setCls, "toArray", "()[Ljava/lang/Object;");
+  jclass voiceCls = env->FindClass("android/speech/tts/Voice");
+  jmethodID vName = voiceCls ? env->GetMethodID(voiceCls, "getName", "()Ljava/lang/String;") : nullptr;
+  jmethodID vLoc = voiceCls ? env->GetMethodID(voiceCls, "getLocale", "()Ljava/util/Locale;") : nullptr;
+  jclass locCls = env->FindClass("java/util/Locale");
+  jmethodID lLang = locCls ? env->GetMethodID(locCls, "getLanguage", "()Ljava/lang/String;") : nullptr;
+  jmethodID lCountry = locCls ? env->GetMethodID(locCls, "getCountry", "()Ljava/lang/String;") : nullptr;
+  clearEx();
+  jobject best = nullptr;
+  int bestScore = 0;
+  if (toArr && vName && vLoc && lLang && lCountry) {
+    jobjectArray arr = static_cast<jobjectArray>(env->CallObjectMethod(set, toArr));
+    clearEx();
+    const jsize n = arr ? env->GetArrayLength(arr) : 0;
+    for (jsize i = 0; i < n && i < 400; ++i) {
+      jobject vo = env->GetObjectArrayElement(arr, i);
+      jstring jn = static_cast<jstring>(env->CallObjectMethod(vo, vName));
+      jobject loc = env->CallObjectMethod(vo, vLoc);
+      clearEx();
+      std::string name, lang, country;
+      auto str = [&](jstring js) {
+        std::string r;
+        if (js) { const char *c = env->GetStringUTFChars(js, nullptr); if (c) { r = c; env->ReleaseStringUTFChars(js, c); } }
+        return r;
+      };
+      name = str(jn);
+      if (loc) {
+        lang = str(static_cast<jstring>(env->CallObjectMethod(loc, lLang)));
+        country = str(static_cast<jstring>(env->CallObjectMethod(loc, lCountry)));
+      }
+      clearEx();
+      for (auto &c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      int sc = 0;
+      if (lang == "en") sc += 3;
+      if (country == "IN") sc += 2;
+      if (name.find("female") != std::string::npos) sc += 10;
+      if (name.find("-x-ena") != std::string::npos || name.find("-x-ene") != std::string::npos ||
+          name.find("-x-tpf") != std::string::npos || name.find("-x-gba") != std::string::npos ||
+          name.find("-x-iob") != std::string::npos || name.find("-x-hia") != std::string::npos) sc += 6;
+      if (name.find("male") != std::string::npos && name.find("female") == std::string::npos) sc -= 20;
+      if (name.find("network") != std::string::npos) sc -= 2; // offline voices are safer
+      if (lang != "en") sc -= 6;
+      if (sc > bestScore) { bestScore = sc; best = vo; }
+    }
+    if (best) {
+      env->CallIntMethod(g_tts, setVoice, best);
+      clearEx();
+    }
+  }
+  env->PopLocalFrame(nullptr);
+  g_voicePicked = true;
+}
+
 void speakText(const std::string &textIn, int emo) {
   int pitchPct = 100, ratePct = 100;
   {
@@ -2592,8 +2663,8 @@ void speakText(const std::string &textIn, int emo) {
     pitchPct = g_settings.voicePitch;
     ratePct = g_settings.voiceRate;
   }
-  float pitch = static_cast<float>(pitchPct) / 100.0f;
-  float rate = static_cast<float>(ratePct) / 100.0f;
+  float pitch = static_cast<float>(pitchPct) / 100.0f * 1.2f; // sweet and cute
+  float rate = static_cast<float>(ratePct) / 100.0f * 0.96f;
   switch (emo) {
   case EmoHappy: pitch *= 1.12f; break;
   case EmoLaugh: pitch *= 1.2f; rate *= 1.1f; break;
@@ -2603,6 +2674,12 @@ void speakText(const std::string &textIn, int emo) {
   case EmoLove: pitch *= 1.08f; rate *= 0.92f; break;
   case EmoScared: pitch *= 1.2f; rate *= 1.15f; break;
   case EmoShy: pitch *= 1.05f; rate *= 0.9f; break;
+  case EmoWink: pitch *= 1.1f; rate *= 0.95f; break;
+  case EmoExcited: pitch *= 1.2f; rate *= 1.12f; break;
+  case EmoSmug: pitch *= 1.02f; rate *= 0.88f; break;
+  case EmoSleepy: pitch *= 0.92f; rate *= 0.72f; break;
+  case EmoCry: pitch *= 1.0f; rate *= 0.8f; break;
+  case EmoPout: pitch *= 1.1f; rate *= 0.9f; break;
   default: break;
   }
   pitch = std::clamp(pitch, 0.3f, 2.5f);
@@ -2653,6 +2730,7 @@ void speakText(const std::string &textIn, int emo) {
       jstring id = env->NewStringUTF("ai_chat");
       // The voice engine starts up in the background: retry for a few seconds.
       for (int i = 0; i < 24 && !g_shuttingDown.load(); ++i) {
+        if (!g_voicePicked) pickSweetVoice(env, clearEx);
         if (setPitch) env->CallIntMethod(g_tts, setPitch, static_cast<double>(pitch));
         if (setRate) env->CallIntMethod(g_tts, setRate, static_cast<double>(rate));
         clearEx();
@@ -2923,7 +3001,7 @@ void askAi(const std::string &userText, bool react = false) {
 
   std::string url;
   std::vector<std::pair<std::string, std::string>> headers;
-  const std::string key = trim(s.apiKey);
+  const std::string key = trim(s.keys[std::clamp(s.provider, 0, 6)]);
   const std::string system = s.persona + emotionRule(s.character, charNameOf(s)) +
       (react ? std::string(" You are secretly watching the player's Minecraft screen like a friend sitting next to them. "
           "React to what is happening right now (a chat message from another player, winning, losing, dying, taking damage, "
@@ -3095,7 +3173,7 @@ void startSend(bool fromMenu = true) {
   }
   if (text.size() > 600) text.resize(600);
   learnWords(text);
-  if (trim(s.apiKey).empty()) {
+  if (trim(s.keys[std::clamp(s.provider, 0, 6)]).empty()) {
     g_busy = false;
     addDisplay(false, "[Paste your API key in the AI Chat settings first]");
     return;
@@ -3137,14 +3215,23 @@ void voiceWorker() {
     g_emotionUntil = nowSec() + 4.0;
     g_bubbleUntil = nowSec() + 8.0;
   };
+  // Which provider turns speech into text? The one you chat with if it can, else any saved free key.
   std::string key;
+  int sttProv = -1;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    key = trim(g_settings.provider == 2 ? g_settings.apiKey : g_settings.voiceKey);
+    const int cur = g_settings.provider;
+    std::vector<int> order;
+    if (cur == 2 || cur == 3 || cur == 6) order.push_back(cur);
+    for (int p : {2, 6, 3}) if (p != cur) order.push_back(p);
+    for (int p : order) {
+      const std::string k = trim(g_settings.keys[p]);
+      if (!k.empty()) { key = k; sttProv = p; break; }
+    }
   }
-  if (key.empty()) {
-    fail("Mic needs a free Groq key (console.groq.com). Paste it in AI Chat Settings: pick Groq as provider, "
-         "or turn on 'Show API key box' and fill 'Groq key for the Mic'.");
+  if (sttProv < 0) {
+    fail("Mic needs a free key: Groq, Mistral or Gemini. Turn on 'Show API key box' in AI Chat Settings and paste "
+         "any one of them.");
     return;
   }
   bool attached = false;
@@ -3244,35 +3331,45 @@ void voiceWorker() {
   put32(16000); put32(32000); put16(2); put16(16); wav += "data"; put32(dataLen);
   for (int16_t x : pcm) put16(static_cast<uint16_t>(x));
 
-  const std::string bd = "----LeviAiChatBoundary7f3a";
-  std::string body;
-  auto field = [&](const char *n, const char *val) {
-    body += "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + n + "\"\r\n\r\n" + val + "\r\n";
-  };
-  field("model", "whisper-large-v3-turbo");
-  field("response_format", "json");
-  field("temperature", "0");
-  body += "--" + bd + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n"
-          "Content-Type: audio/wav\r\n\r\n";
-  body += wav;
-  body += "\r\n--" + bd + "--\r\n";
   setStatus("Listening to what you said...");
-  const HttpResult res = httpPost("https://api.groq.com/openai/v1/audio/transcriptions",
-                                  {{"content-type", "multipart/form-data; boundary=" + bd},
-                                   {"Authorization", "Bearer " + key}},
-                                  body);
+  HttpResult res;
+  std::string text;
+  if (sttProv == 3) { // Gemini understands audio in the chat call
+    const std::string b64 = base64Encode(wav);
+    const std::string gbody =
+        "{\"model\":\"" + std::string(kDefaultGeminiModel) + "\",\"messages\":[{\"role\":\"user\",\"content\":["
+        "{\"type\":\"text\",\"text\":\"Transcribe this audio exactly as spoken. Reply with only the words, nothing else.\"},"
+        "{\"type\":\"input_audio\",\"input_audio\":{\"data\":\"" + b64 + "\",\"format\":\"wav\"}}]}]}";
+    res = httpPost("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                   {{"content-type", "application/json"}, {"Authorization", "Bearer " + key}}, gbody);
+  } else {
+    const std::string bd = "----LeviAiChatBoundary7f3a";
+    std::string body;
+    auto field = [&](const char *n, const char *val) {
+      body += "--" + bd + "\r\nContent-Disposition: form-data; name=\"" + n + "\"\r\n\r\n" + val + "\r\n";
+    };
+    field("model", sttProv == 6 ? "voxtral-mini-latest" : "whisper-large-v3-turbo");
+    if (sttProv == 2) { field("response_format", "json"); field("temperature", "0"); }
+    body += "--" + bd + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n"
+            "Content-Type: audio/wav\r\n\r\n";
+    body += wav;
+    body += "\r\n--" + bd + "--\r\n";
+    res = httpPost(sttProv == 6 ? "https://api.mistral.ai/v1/audio/transcriptions"
+                                : "https://api.groq.com/openai/v1/audio/transcriptions",
+                   {{"content-type", "multipart/form-data; boundary=" + bd}, {"Authorization", "Bearer " + key}},
+                   body);
+  }
   setStatus("");
   if (g_shuttingDown.load()) return;
-  std::string text;
   if (!res.error.empty()) {
     fail("Mic error: " + res.error);
     return;
   }
   if (res.status == 401) {
-    fail("Mic: the Groq key was rejected. Check the key.");
+    fail("Mic: that key was rejected. Check it in AI Chat Settings.");
     return;
   }
-  if (res.status < 200 || res.status >= 300 || !extractJsonString(res.body, "text", text)) {
+  if (res.status < 200 || res.status >= 300 || !extractJsonString(res.body, sttProv == 3 ? "content" : "text", text)) {
     fail("Mic: couldn't understand (error " + std::to_string(res.status) + ")");
     return;
   }
@@ -3644,7 +3741,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     std::lock_guard<std::mutex> lock(g_mutex);
     if (key == "provider") g_settings.provider = std::clamp(toInt(value, 0), 0, 6);
     else if (key == "apiKey") g_settings.apiKey = std::string(value);
-    else if (key == "voiceKey") g_settings.voiceKey = std::string(value);
+    else if (key.size() == 4 && key.rfind("key", 0) == 0 && key[3] >= '0' && key[3] <= '6') g_settings.keys[key[3] - '0'] = std::string(value);
     else if (key == "autoReact") g_settings.autoReact = toBool(value, false);
     else if (key == "reactEvery") g_settings.reactEvery = std::clamp(toInt(value, 40), 15, 180);
     else if (key == "opacity") g_settings.opacity = std::clamp(toInt(value, 70), 10, 100);
@@ -3836,10 +3933,13 @@ public:
                     std::to_string(s.provider),
                     "Claude,ChatGPT,Groq (free),Gemini (free),OpenRouter (free),Cerebras (free),Mistral (free)")
             .config("editKey", "Show API key box", ConfigType::Toggle, "false")
-            .config("apiKey", "API key (stays on this phone)", ConfigType::Text,
-                    s.apiKey, "", "", "editKey")
-            .config("voiceKey", "Groq key for the Mic (free) - only if provider is not Groq", ConfigType::Text,
-                    s.voiceKey, "", "", "editKey")
+            .config("key0", "Key: Claude", ConfigType::Text, s.keys[0], "", "", "editKey")
+            .config("key1", "Key: ChatGPT", ConfigType::Text, s.keys[1], "", "", "editKey")
+            .config("key2", "Key: Groq (also used by Mic)", ConfigType::Text, s.keys[2], "", "", "editKey")
+            .config("key3", "Key: Gemini (also used by Mic)", ConfigType::Text, s.keys[3], "", "", "editKey")
+            .config("key4", "Key: OpenRouter", ConfigType::Text, s.keys[4], "", "", "editKey")
+            .config("key5", "Key: Cerebras", ConfigType::Text, s.keys[5], "", "", "editKey")
+            .config("key6", "Key: Mistral (also used by Mic)", ConfigType::Text, s.keys[6], "", "", "editKey")
             .config("model", "Model (blank = default)", ConfigType::Text, s.model)
             .config("persona", "AI personality", ConfigType::Text, s.persona)
             .config("logPanel", "Also show old chat log panel", ConfigType::Toggle,
@@ -3908,7 +4008,7 @@ public:
         if (!cs.autoReact || !g_enabled.load()) { next = now + 15.0; continue; }
         if (now < next || now < g_reactBackoff) continue;
         next = now + static_cast<double>(cs.reactEvery);
-        if (trim(cs.apiKey).empty() || cs.provider == 2 || cs.provider == 5) continue;
+        if (trim(cs.keys[std::clamp(cs.provider, 0, 6)]).empty() || cs.provider == 2 || cs.provider == 5) continue;
         if (g_screenOpen.load() || g_barOpen.load() || g_listening.load() || g_looking.load() || g_lookKeep.load()) continue;
         if (g_busy.exchange(true)) continue;
         try {
