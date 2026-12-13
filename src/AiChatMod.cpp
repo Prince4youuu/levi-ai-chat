@@ -2319,7 +2319,7 @@ std::string musicTitleNow() {
 }
 
 struct CompactLayout {
-  Rect bar, barSend, barClose, friendHit, pillChat, pillHist, pillLook, pillMic, pillMus[6], resRow[8], chip[3];
+  Rect bar, barSend, barClose, friendHit, pillChat, pillHist, pillLook, pillMic, pillGame, pillMus[6], resRow[8], chip[3];
   float cx, cy, k, groundY;
 };
 CompactLayout compactLayout(const Settings &s, float W, float H) {
@@ -2339,6 +2339,7 @@ CompactLayout compactLayout(const Settings &s, float W, float H) {
   L.pillChat = {L.cx - 72, py, 64, 30};
   L.pillHist = {L.cx + 2, py, 84, 30};
   L.pillHist.x = L.cx + 2;
+  L.pillGame = {std::min(L.cx + 90, W - 80), py, 72, 30};
   L.pillLook = {L.cx - 128, py + 36, 150, 30};
   L.pillMic = {L.cx + 28, py + 36, 100, 30};
   {
@@ -2376,6 +2377,569 @@ std::string tailFit(const std::string &text, size_t fit) {
 void drawButton(CmdList &v, const Rect &r, uint32_t bg, uint32_t fg, const std::string &label, float size) {
   dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 16.0f), fadeColor(bg, 0.45f + 0.55f * gUiAlpha));
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, fg, label, -2.0f);
+}
+
+// ===========================================================================
+// Mini games you can play while AFK: Chess (vs the phone) and 2048
+// ===========================================================================
+struct CPos {
+  int8_t b[64];
+  bool w = true;
+  int castle = 15; // 1 white king side, 2 white queen side, 4 black king side, 8 black queen side
+  int ep = -1;
+};
+struct CMove { int8_t f = 0, t = 0, promo = 0; };
+
+CPos csStart() {
+  CPos p{};
+  const int8_t back[8] = {4, 2, 3, 5, 6, 3, 2, 4};
+  for (int c = 0; c < 8; ++c) {
+    p.b[c] = static_cast<int8_t>(-back[c]);
+    p.b[8 + c] = -1;
+    p.b[48 + c] = 1;
+    p.b[56 + c] = back[c];
+    for (int r = 2; r < 6; ++r) p.b[r * 8 + c] = 0;
+  }
+  return p;
+}
+
+bool csAttacked(const CPos &p, int sq, bool byW) {
+  static const int N[8][2] = {{-2, -1}, {-2, 1}, {-1, -2}, {-1, 2}, {1, -2}, {1, 2}, {2, -1}, {2, 1}};
+  static const int K[8][2] = {{-1, -1}, {-1, 0}, {-1, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 0}, {1, 1}};
+  const int r = sq / 8, c = sq % 8, sg = byW ? 1 : -1;
+  const int pr = byW ? r + 1 : r - 1;
+  for (int dc = -1; dc <= 1; dc += 2)
+    if (pr >= 0 && pr < 8 && c + dc >= 0 && c + dc < 8 && p.b[pr * 8 + c + dc] == sg) return true;
+  for (auto &d : N) {
+    const int rr = r + d[0], cc = c + d[1];
+    if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && p.b[rr * 8 + cc] == 2 * sg) return true;
+  }
+  for (auto &d : K) {
+    const int rr = r + d[0], cc = c + d[1];
+    if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8 && p.b[rr * 8 + cc] == 6 * sg) return true;
+  }
+  for (int k = 0; k < 8; ++k) {
+    const bool diag = (K[k][0] != 0 && K[k][1] != 0);
+    int rr = r + K[k][0], cc = c + K[k][1];
+    while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) {
+      const int v = p.b[rr * 8 + cc];
+      if (v != 0) {
+        if ((v > 0) == byW) {
+          const int t = std::abs(v);
+          if (t == 5 || (diag && t == 3) || (!diag && t == 4)) return true;
+        }
+        break;
+      }
+      rr += K[k][0];
+      cc += K[k][1];
+    }
+  }
+  return false;
+}
+
+bool csInCheck(const CPos &p, bool white) {
+  const int8_t king = white ? 6 : -6;
+  for (int i = 0; i < 64; ++i)
+    if (p.b[i] == king) return csAttacked(p, i, !white);
+  return false;
+}
+
+void csPseudo(const CPos &p, std::vector<CMove> &mv) {
+  static const int N[8][2] = {{-2, -1}, {-2, 1}, {-1, -2}, {-1, 2}, {1, -2}, {1, 2}, {2, -1}, {2, 1}};
+  static const int K[8][2] = {{-1, -1}, {-1, 0}, {-1, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 0}, {1, 1}};
+  auto add = [&](int f, int t, int promo = 0) { mv.push_back({static_cast<int8_t>(f), static_cast<int8_t>(t), static_cast<int8_t>(promo)}); };
+  for (int sq = 0; sq < 64; ++sq) {
+    const int v = p.b[sq];
+    if (v == 0 || (v > 0) != p.w) continue;
+    const int r = sq / 8, c = sq % 8, t = std::abs(v);
+    if (t == 1) {
+      const int dir = p.w ? -1 : 1, start = p.w ? 6 : 1, last = p.w ? 0 : 7;
+      const int r1 = r + dir;
+      if (r1 < 0 || r1 > 7) continue;
+      if (p.b[r1 * 8 + c] == 0) {
+        add(sq, r1 * 8 + c, r1 == last ? 5 : 0);
+        if (r == start && p.b[(r + 2 * dir) * 8 + c] == 0) add(sq, (r + 2 * dir) * 8 + c);
+      }
+      for (int dc = -1; dc <= 1; dc += 2) {
+        const int cc = c + dc;
+        if (cc < 0 || cc > 7) continue;
+        const int to = r1 * 8 + cc, tv = p.b[to];
+        if ((tv != 0 && (tv > 0) != p.w) || to == p.ep) add(sq, to, r1 == last ? 5 : 0);
+      }
+    } else if (t == 2 || t == 6) {
+      const auto &D = (t == 2) ? N : K;
+      for (int k = 0; k < 8; ++k) {
+        const int rr = r + D[k][0], cc = c + D[k][1];
+        if (rr < 0 || rr > 7 || cc < 0 || cc > 7) continue;
+        const int tv = p.b[rr * 8 + cc];
+        if (tv == 0 || (tv > 0) != p.w) add(sq, rr * 8 + cc);
+      }
+      if (t == 6) {
+        if (p.w && sq == 60 && !csAttacked(p, 60, false)) {
+          if ((p.castle & 1) && p.b[61] == 0 && p.b[62] == 0 && p.b[63] == 4 && !csAttacked(p, 61, false) && !csAttacked(p, 62, false)) add(60, 62);
+          if ((p.castle & 2) && p.b[59] == 0 && p.b[58] == 0 && p.b[57] == 0 && p.b[56] == 4 && !csAttacked(p, 59, false) && !csAttacked(p, 58, false)) add(60, 58);
+        }
+        if (!p.w && sq == 4 && !csAttacked(p, 4, true)) {
+          if ((p.castle & 4) && p.b[5] == 0 && p.b[6] == 0 && p.b[7] == -4 && !csAttacked(p, 5, true) && !csAttacked(p, 6, true)) add(4, 6);
+          if ((p.castle & 8) && p.b[3] == 0 && p.b[2] == 0 && p.b[1] == 0 && p.b[0] == -4 && !csAttacked(p, 3, true) && !csAttacked(p, 2, true)) add(4, 2);
+        }
+      }
+    } else {
+      for (int k = 0; k < 8; ++k) {
+        const bool diag = (K[k][0] != 0 && K[k][1] != 0);
+        if ((t == 3 && !diag) || (t == 4 && diag)) continue;
+        int rr = r + K[k][0], cc = c + K[k][1];
+        while (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) {
+          const int tv = p.b[rr * 8 + cc];
+          if (tv == 0) {
+            add(sq, rr * 8 + cc);
+          } else {
+            if ((tv > 0) != p.w) add(sq, rr * 8 + cc);
+            break;
+          }
+          rr += K[k][0];
+          cc += K[k][1];
+        }
+      }
+    }
+  }
+}
+
+CPos csApply(const CPos &p, const CMove &m) {
+  CPos q = p;
+  const int v = q.b[m.f], t = std::abs(v);
+  q.ep = -1;
+  if (t == 1 && m.t == p.ep && (m.f % 8) != (m.t % 8) && p.b[m.t] == 0) q.b[p.w ? m.t + 8 : m.t - 8] = 0; // en passant
+  if (t == 1 && std::abs(m.t - m.f) == 16) q.ep = (m.f + m.t) / 2;
+  if (t == 6 && std::abs(m.t - m.f) == 2) { // castling: move the rook too
+    if (m.t == 62) { q.b[61] = q.b[63]; q.b[63] = 0; }
+    else if (m.t == 58) { q.b[59] = q.b[56]; q.b[56] = 0; }
+    else if (m.t == 6) { q.b[5] = q.b[7]; q.b[7] = 0; }
+    else if (m.t == 2) { q.b[3] = q.b[0]; q.b[0] = 0; }
+  }
+  q.b[m.t] = static_cast<int8_t>(m.promo ? (v > 0 ? m.promo : -m.promo) : v);
+  q.b[m.f] = 0;
+  for (int s : {m.f, m.t}) {
+    if (s == 60) q.castle &= ~3;
+    if (s == 4) q.castle &= ~12;
+    if (s == 63) q.castle &= ~1;
+    if (s == 56) q.castle &= ~2;
+    if (s == 7) q.castle &= ~4;
+    if (s == 0) q.castle &= ~8;
+  }
+  q.w = !p.w;
+  return q;
+}
+
+void csLegal(const CPos &p, std::vector<CMove> &out) {
+  std::vector<CMove> ps;
+  csPseudo(p, ps);
+  out.clear();
+  for (const auto &m : ps) {
+    const CPos q = csApply(p, m);
+    if (!csInCheck(q, p.w)) out.push_back(m);
+  }
+}
+
+int csEval(const CPos &p) {
+  static const int val[7] = {0, 100, 320, 330, 500, 900, 0};
+  int sc = 0;
+  for (int i = 0; i < 64; ++i) {
+    const int v = p.b[i];
+    if (!v) continue;
+    const int t = std::abs(v), r = i / 8, c = i % 8;
+    int s = val[t];
+    const float dc = std::fabs(static_cast<float>(c) - 3.5f), dr = std::fabs(static_cast<float>(r) - 3.5f);
+    const int center = static_cast<int>(6.0f - 2.0f * std::max(dc, dr));
+    if (t == 2 || t == 3) s += center * 4;
+    if (t == 5) s += center;
+    if (t == 1) s += (v > 0 ? (6 - r) : (r - 1)) * 6 + (c >= 2 && c <= 5 ? 3 : 0);
+    if (t == 6) s += (r == (v > 0 ? 7 : 0)) ? 8 : 0;
+    sc += v > 0 ? s : -s;
+  }
+  return sc;
+}
+
+int csMoveScore(const CPos &p, const CMove &m) {
+  static const int val[7] = {0, 100, 320, 330, 500, 900, 2000};
+  const int vic = std::abs(p.b[m.t]), att = std::abs(p.b[m.f]);
+  int s = vic ? 10 * val[vic] - val[att] / 10 + 1000 : 0;
+  if (m.promo) s += 800;
+  return s;
+}
+
+long g_csNodes = 0;
+const long kCsMaxNodes = 700000;
+
+int csQuiet(const CPos &p, int alpha, int beta, int qd) {
+  const int sign = p.w ? 1 : -1;
+  const int stand = sign * csEval(p);
+  if (stand >= beta) return beta;
+  if (stand > alpha) alpha = stand;
+  if (qd == 0 || g_csNodes > kCsMaxNodes) return alpha;
+  std::vector<CMove> mv;
+  csLegal(p, mv);
+  std::vector<CMove> caps;
+  for (const auto &m : mv)
+    if (p.b[m.t] != 0 || m.promo) caps.push_back(m);
+  std::sort(caps.begin(), caps.end(), [&](const CMove &a, const CMove &b) { return csMoveScore(p, a) > csMoveScore(p, b); });
+  for (const auto &m : caps) {
+    ++g_csNodes;
+    const int sc = -csQuiet(csApply(p, m), -beta, -alpha, qd - 1);
+    if (sc >= beta) return beta;
+    if (sc > alpha) alpha = sc;
+  }
+  return alpha;
+}
+
+int csSearch(const CPos &p, int depth, int alpha, int beta, int ply) {
+  ++g_csNodes;
+  std::vector<CMove> mv;
+  csLegal(p, mv);
+  if (mv.empty()) return csInCheck(p, p.w) ? -30000 + ply : 0;
+  if (depth <= 0 || g_csNodes > kCsMaxNodes) return depth <= 0 ? csQuiet(p, alpha, beta, 3) : (p.w ? 1 : -1) * csEval(p);
+  std::sort(mv.begin(), mv.end(), [&](const CMove &a, const CMove &b) { return csMoveScore(p, a) > csMoveScore(p, b); });
+  for (const auto &m : mv) {
+    const int sc = -csSearch(csApply(p, m), depth - 1, -beta, -alpha, ply + 1);
+    if (sc >= beta) return beta;
+    if (sc > alpha) alpha = sc;
+  }
+  return alpha;
+}
+
+uint32_t g_gameRng = 2463534242u;
+uint32_t gameRand() {
+  g_gameRng ^= g_gameRng << 13;
+  g_gameRng ^= g_gameRng >> 17;
+  g_gameRng ^= g_gameRng << 5;
+  return g_gameRng;
+}
+
+bool csBest(const CPos &p, int level, CMove &best) {
+  std::vector<CMove> mv;
+  csLegal(p, mv);
+  if (mv.empty()) return false;
+  g_csNodes = 0;
+  const int depth = 1 + std::clamp(level, 0, 3);
+  std::sort(mv.begin(), mv.end(), [&](const CMove &a, const CMove &b) { return csMoveScore(p, a) > csMoveScore(p, b); });
+  std::vector<std::pair<int, size_t>> sc;
+  for (size_t i = 0; i < mv.size(); ++i) {
+    const int s = -csSearch(csApply(p, mv[i]), depth - 1, -31000, 31000, 1);
+    sc.push_back({s + (level == 0 ? static_cast<int>(gameRand() % 140) : static_cast<int>(gameRand() % 6)), i});
+  }
+  std::sort(sc.begin(), sc.end(), [](auto &a, auto &b) { return a.first > b.first; });
+  best = mv[sc[0].second];
+  return true;
+}
+
+struct ChessGame {
+  CPos pos = csStart();
+  std::vector<CPos> hist;
+  int sel = -1, lastF = -1, lastT = -1, level = 1, gen = 0;
+  std::vector<CMove> targets;
+  bool humanWhite = true, over = false;
+  std::string status = "Your move (white)";
+};
+ChessGame g_chess;
+std::atomic<bool> g_chessThink{false};
+bool g_gameOpen = false;
+int g_gameKind = 0; // 0 chess, 1 2048
+
+struct G2048 {
+  int g[16] = {0};
+  int score = 0, best = 0;
+  bool over = false, started = false;
+};
+G2048 g_2048;
+
+void g2048Spawn() {
+  int empty[16], n = 0;
+  for (int i = 0; i < 16; ++i)
+    if (!g_2048.g[i]) empty[n++] = i;
+  if (!n) return;
+  g_2048.g[empty[gameRand() % static_cast<uint32_t>(n)]] = (gameRand() % 10 == 0) ? 4 : 2;
+}
+void g2048New() {
+  const int best = g_2048.best;
+  g_2048 = G2048();
+  g_2048.best = best;
+  g_2048.started = true;
+  g2048Spawn();
+  g2048Spawn();
+}
+void g2048Move(int dir) { // 0 left 1 right 2 up 3 down
+  if (g_2048.over) return;
+  bool changed = false;
+  for (int i = 0; i < 4; ++i) {
+    int idx[4];
+    for (int k = 0; k < 4; ++k)
+      idx[k] = dir == 0 ? i * 4 + k : dir == 1 ? i * 4 + 3 - k : dir == 2 ? k * 4 + i : (3 - k) * 4 + i;
+    int line[4], n = 0;
+    for (int k = 0; k < 4; ++k)
+      if (g_2048.g[idx[k]]) line[n++] = g_2048.g[idx[k]];
+    int out[4] = {0, 0, 0, 0}, o = 0;
+    for (int k = 0; k < n; ++k) {
+      if (k + 1 < n && line[k] == line[k + 1]) {
+        out[o++] = line[k] * 2;
+        g_2048.score += line[k] * 2;
+        ++k;
+      } else {
+        out[o++] = line[k];
+      }
+    }
+    for (int k = 0; k < 4; ++k) {
+      if (g_2048.g[idx[k]] != out[k]) changed = true;
+      g_2048.g[idx[k]] = out[k];
+    }
+  }
+  if (!changed) return;
+  g2048Spawn();
+  g_2048.best = std::max(g_2048.best, g_2048.score);
+  bool can = false;
+  for (int i = 0; i < 16 && !can; ++i) {
+    if (!g_2048.g[i]) can = true;
+    if (i % 4 < 3 && g_2048.g[i] == g_2048.g[i + 1]) can = true;
+    if (i < 12 && g_2048.g[i] == g_2048.g[i + 4]) can = true;
+  }
+  g_2048.over = !can;
+}
+
+std::mutex g_gameMutex;
+std::vector<std::thread> g_gameThreads;
+
+void chessAfterMove() { // g_gameMutex held
+  std::vector<CMove> mv;
+  csLegal(g_chess.pos, mv);
+  const bool chk = csInCheck(g_chess.pos, g_chess.pos.w);
+  const bool humanTurn = g_chess.pos.w == g_chess.humanWhite;
+  if (mv.empty()) {
+    g_chess.over = true;
+    g_chess.status = chk ? (humanTurn ? "Checkmate - I win! Tap New game" : "Checkmate - YOU WIN!") : "Stalemate - draw";
+  } else {
+    g_chess.status = std::string(humanTurn ? "Your move" : "Thinking...") + (chk ? " - CHECK!" : "");
+  }
+}
+
+void chessAiRun(int gen) {
+  g_chessThink = true;
+  CPos pos;
+  int level;
+  {
+    std::lock_guard<std::mutex> lock(g_gameMutex);
+    pos = g_chess.pos;
+    level = g_chess.level;
+  }
+  CMove m;
+  const bool ok = csBest(pos, level, m);
+  std::lock_guard<std::mutex> lock(g_gameMutex);
+  if (ok && gen == g_chess.gen && !g_shuttingDown.load()) {
+    g_chess.hist.push_back(g_chess.pos);
+    g_chess.pos = csApply(g_chess.pos, m);
+    g_chess.lastF = m.f;
+    g_chess.lastT = m.t;
+    g_chess.sel = -1;
+    g_chess.targets.clear();
+    chessAfterMove();
+  }
+  g_chessThink = false;
+}
+
+void chessStartAi() { // g_gameMutex held
+  const int gen = g_chess.gen;
+  g_chess.status = "Thinking...";
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_workers.emplace_back([gen]() {
+    while (g_chessThink.load() && !g_shuttingDown.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    chessAiRun(gen);
+  });
+}
+
+void chessNew() { // g_gameMutex held
+  const bool hw = g_chess.humanWhite;
+  const int lvl = g_chess.level, gen = g_chess.gen + 1;
+  g_chess = ChessGame();
+  g_chess.humanWhite = hw;
+  g_chess.level = lvl;
+  g_chess.gen = gen;
+  g_chess.status = hw ? "Your move (white)" : "I start...";
+  if (!hw) chessStartAi();
+}
+
+void chessTap(int sq) { // g_gameMutex held
+  if (g_chess.over || g_chessThink.load() || g_chess.pos.w != g_chess.humanWhite) return;
+  if (g_chess.sel >= 0) {
+    for (const auto &m : g_chess.targets) {
+      if (m.t == sq) {
+        g_chess.hist.push_back(g_chess.pos);
+        g_chess.pos = csApply(g_chess.pos, m);
+        g_chess.lastF = m.f;
+        g_chess.lastT = m.t;
+        g_chess.sel = -1;
+        g_chess.targets.clear();
+        chessAfterMove();
+        if (!g_chess.over) chessStartAi();
+        return;
+      }
+    }
+  }
+  const int v = g_chess.pos.b[sq];
+  if (v != 0 && (v > 0) == g_chess.humanWhite) {
+    g_chess.sel = sq;
+    std::vector<CMove> all;
+    csLegal(g_chess.pos, all);
+    g_chess.targets.clear();
+    for (const auto &m : all)
+      if (m.f == sq) g_chess.targets.push_back(m);
+  } else {
+    g_chess.sel = -1;
+    g_chess.targets.clear();
+  }
+}
+
+struct GameLay {
+  Rect panel, tab[2], close, board, c[6];
+  float cell = 0;
+};
+GameLay gameLayout(float W, float H) {
+  GameLay g;
+  const float pw = std::min(W - 16.0f, 840.0f), ph = std::min(H - 16.0f, 600.0f);
+  g.panel = {(W - pw) / 2, (H - ph) / 2, pw, ph};
+  g.tab[0] = {g.panel.x + 10, g.panel.y + 8, 110, 38};
+  g.tab[1] = {g.panel.x + 126, g.panel.y + 8, 110, 38};
+  g.close = {g.panel.x + pw - 100, g.panel.y + 8, 90, 38};
+  const float availH = ph - 62.0f;
+  const float side = std::max(120.0f, std::min(availH - 6.0f, pw - 220.0f));
+  g.board = {g.panel.x + 10, g.panel.y + 54, side, side};
+  g.cell = side / 8.0f;
+  const float cx = g.board.x + side + 12, cw = g.panel.x + pw - 10 - cx;
+  for (int i = 0; i < 6; ++i) g.c[i] = {cx, g.panel.y + 54 + 64.0f + static_cast<float>(i) * 50.0f, cw, 42};
+  return g;
+}
+
+int chessSquareAt(const GameLay &g, float x, float y, bool humanWhite) {
+  if (!g.board.has(x, y)) return -1;
+  int dc = static_cast<int>((x - g.board.x) / g.cell), dr = static_cast<int>((y - g.board.y) / g.cell);
+  dc = std::clamp(dc, 0, 7);
+  dr = std::clamp(dr, 0, 7);
+  const int r = humanWhite ? dr : 7 - dr, c = humanWhite ? dc : 7 - dc;
+  return r * 8 + c;
+}
+
+void gameTouch(float sx, float sy, float ex, float ey, float W, float H) {
+  const GameLay g = gameLayout(W, H);
+  std::lock_guard<std::mutex> lock(g_gameMutex);
+  if (g.close.has(ex, ey)) { g_gameOpen = false; return; }
+  for (int i = 0; i < 2; ++i)
+    if (g.tab[i].has(ex, ey)) {
+      g_gameKind = i;
+      if (i == 1 && !g_2048.started) g2048New();
+      return;
+    }
+  if (g_gameKind == 0) {
+    if (g.board.has(ex, ey)) {
+      chessTap(chessSquareAt(g, ex, ey, g_chess.humanWhite));
+    } else if (g.c[1].has(ex, ey)) {
+      g_chess.gen++;
+      chessNew();
+    } else if (g.c[2].has(ex, ey)) {
+      g_chess.level = (g_chess.level + 1) % 4;
+    } else if (g.c[3].has(ex, ey)) {
+      g_chess.humanWhite = !g_chess.humanWhite;
+      chessNew();
+    } else if (g.c[4].has(ex, ey)) {
+      if (!g_chessThink.load() && g_chess.hist.size() >= 2) {
+        g_chess.pos = g_chess.hist[g_chess.hist.size() - 2];
+        g_chess.hist.resize(g_chess.hist.size() - 2);
+        g_chess.sel = -1; g_chess.targets.clear(); g_chess.lastF = g_chess.lastT = -1; g_chess.over = false;
+        g_chess.gen++;
+        chessAfterMove();
+      } else if (!g_chessThink.load() && g_chess.hist.size() == 1 && g_chess.humanWhite) {
+        g_chess = [&]() { ChessGame n; n.humanWhite = g_chess.humanWhite; n.level = g_chess.level; n.gen = g_chess.gen + 1; return n; }();
+      }
+    }
+  } else {
+    if (g.board.has(sx, sy) || g.board.has(ex, ey)) {
+      const float dx = ex - sx, dy = ey - sy;
+      if (std::max(std::fabs(dx), std::fabs(dy)) > 36.0f) {
+        if (std::fabs(dx) > std::fabs(dy)) g2048Move(dx > 0 ? 1 : 0);
+        else g2048Move(dy > 0 ? 3 : 2);
+      }
+    }
+    if (g.c[1].has(ex, ey)) g2048Move(2);
+    else if (g.c[2].has(ex, ey)) g2048Move(0);
+    else if (g.c[3].has(ex, ey)) g2048Move(1);
+    else if (g.c[4].has(ex, ey)) g2048Move(3);
+    else if (g.c[5].has(ex, ey)) g2048New();
+  }
+}
+
+void drawGames(CmdList &v, const Theme &th, float W, float H) {
+  const GameLay g = gameLayout(W, H);
+  std::lock_guard<std::mutex> lock(g_gameMutex);
+  const float a = std::max(0.78f, gUiAlpha);
+  dRect(v, g.panel.x - 3, g.panel.y - 3, g.panel.w + 6, g.panel.h + 6, 22, fadeColor(th.border, a));
+  dRect(v, g.panel.x, g.panel.y, g.panel.w, g.panel.h, 20, fadeColor(th.bg, a));
+  drawButton(v, g.tab[0], g_gameKind == 0 ? th.accent : th.border, 0xFFFFFFFFu, "Chess", 18);
+  drawButton(v, g.tab[1], g_gameKind == 1 ? th.accent : th.border, 0xFFFFFFFFu, "2048", 18);
+  drawButton(v, g.close, 0xFFE5484Du, 0xFFFFFFFFu, "Close", 17);
+  const float bx = g.board.x, by = g.board.y, cs = g.cell;
+  if (g_gameKind == 0) {
+    const ChessGame &c = g_chess;
+    static const char *names = "PNBRQK";
+    for (int dr = 0; dr < 8; ++dr)
+      for (int dc = 0; dc < 8; ++dc) {
+        const int r = c.humanWhite ? dr : 7 - dr, cc = c.humanWhite ? dc : 7 - dc, sq = r * 8 + cc;
+        uint32_t col = ((r + cc) % 2 == 0) ? 0xFFF3E1E8u : 0xFFB98FAAu;
+        if (sq == c.lastF || sq == c.lastT) col = 0xFFF6E27Au;
+        if (sq == c.sel) col = 0xFF7FD9B5u;
+        dRect(v, bx + static_cast<float>(dc) * cs, by + static_cast<float>(dr) * cs, cs, cs, 0, col);
+        for (const auto &m : c.targets)
+          if (m.t == sq) dCircle(v, bx + (static_cast<float>(dc) + 0.5f) * cs, by + (static_cast<float>(dr) + 0.5f) * cs, cs * (c.pos.b[sq] ? 0.42f : 0.14f), c.pos.b[sq] ? 0x66E5484Du : 0xAA3DBE7Au);
+        const int pv = c.pos.b[sq];
+        if (pv) {
+          const float pxc = bx + (static_cast<float>(dc) + 0.5f) * cs, pyc = by + (static_cast<float>(dr) + 0.5f) * cs;
+          const bool white = pv > 0;
+          dCircle(v, pxc, pyc, cs * 0.39f, 0xFF3A2A4Eu);
+          dCircle(v, pxc, pyc, cs * 0.34f, white ? 0xFFFFFFFFu : 0xFF3F3556u);
+          dText(v, pxc, pyc + cs * 0.2f, cs * 0.52f, white ? 0xFF3A2A4Eu : 0xFFFFFFFFu, std::string(1, names[std::abs(pv) - 1]), -2.0f);
+        }
+      }
+    static const char *lv[4] = {"Easy", "Medium", "Hard", "Expert"};
+    dText(v, g.c[0].x, g.c[0].y + 16, 17, th.titleText, c.status);
+    dText(v, g.c[0].x, g.c[0].y + 40, 14, th.hint, std::string("Level: ") + lv[c.level] + "   You: " + (c.humanWhite ? "White" : "Black"));
+    drawButton(v, g.c[1], th.accent, 0xFFFFFFFFu, "New game", 16);
+    drawButton(v, g.c[2], th.border, 0xFFFFFFFFu, std::string("Level: ") + lv[c.level], 16);
+    drawButton(v, g.c[3], th.border, 0xFFFFFFFFu, c.humanWhite ? "Play Black" : "Play White", 16);
+    drawButton(v, g.c[4], th.border, 0xFFFFFFFFu, "Undo", 16);
+  } else {
+    dRect(v, bx, by, g.board.w, g.board.h, 14, 0xFFA38C9Cu);
+    const float tcs = g.board.w / 4.0f;
+    for (int i = 0; i < 16; ++i) {
+      const float tx = bx + static_cast<float>(i % 4) * tcs + 4, ty = by + static_cast<float>(i / 4) * tcs + 4;
+      const int val = g_2048.g[i];
+      uint32_t col = 0xFFCDB8C4u;
+      if (val) {
+        static const uint32_t pal[12] = {0xFFFFF0F5u, 0xFFFFD9E6u, 0xFFFFC2D6u, 0xFFFFA8C5u, 0xFFFF8FB8u, 0xFFF47FB0u,
+                                         0xFFD59BEBu, 0xFFB69CF0u, 0xFF8FB4F5u, 0xFF7FD0E8u, 0xFF7FD9B5u, 0xFFF6E27Au};
+        int lg = 0;
+        for (int t = val; t > 1; t >>= 1) ++lg;
+        col = pal[std::clamp(lg - 1, 0, 11)];
+      }
+      dRect(v, tx, ty, tcs - 8, tcs - 8, 10, col);
+      if (val) dText(v, tx + (tcs - 8) / 2, ty + (tcs - 8) / 2 + tcs * 0.13f, val >= 1024 ? tcs * 0.28f : tcs * 0.36f, 0xFF3A2A4Eu, std::to_string(val), -2.0f);
+    }
+    if (g_2048.over) {
+      dRect(v, bx, by + g.board.h / 2 - 30, g.board.w, 60, 12, 0xCC3A2A4Eu);
+      dText(v, bx + g.board.w / 2, by + g.board.h / 2 + 10, 28, 0xFFFFFFFFu, "Game over!", -2.0f);
+    }
+    dText(v, g.c[0].x, g.c[0].y + 16, 17, th.titleText, "Score " + std::to_string(g_2048.score));
+    dText(v, g.c[0].x, g.c[0].y + 40, 14, th.hint, "Best " + std::to_string(g_2048.best) + "  (swipe or use buttons)");
+    drawButton(v, g.c[1], th.accent, 0xFFFFFFFFu, "Up", 16);
+    drawButton(v, g.c[2], th.border, 0xFFFFFFFFu, "Left", 16);
+    drawButton(v, g.c[3], th.border, 0xFFFFFFFFu, "Right", 16);
+    drawButton(v, g.c[4], th.accent, 0xFFFFFFFFu, "Down", 16);
+    drawButton(v, g.c[5], 0xFF3DBE7Au, 0xFFFFFFFFu, "New game", 16);
+  }
 }
 
 void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
@@ -2517,6 +3081,7 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
     drawFriend(v, s, fx, fy, fk, t, emo, t < g_talkUntil.load());
     drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
     drawButton(v, L.pillHist, th.border, 0xFFFFFFFFu, "History", 15);
+    drawButton(v, L.pillGame, th.accent, 0xFFFFFFFFu, "Games", 15);
     drawButton(v, L.pillLook, g_lookKeep.load() ? 0xFF3DBE7Au : th.border, 0xFFFFFFFFu,
                g_looking.load() ? "Looking..." : (g_lookKeep.load() ? "Screen ON (tap=off)" : "Look at screen"), 14);
     drawButton(v, L.pillMic, g_listening.load() ? 0xFFE5484Du : th.accent, 0xFFFFFFFFu,
@@ -2687,6 +3252,7 @@ void refreshHud() {
   }
 
   drawCompact(cmds, s, display, status, surface.width, surface.height, t);
+  if (g_gameOpen) drawGames(cmds, kThemes[std::clamp(s.theme, 0, 4)], surface.width, surface.height);
   pl::modmenu::submitDrawCommands(kModuleId, cmds);
 }
 
@@ -4166,8 +4732,14 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
       const int target = g_touch.target;
       const bool moved = g_touch.moved;
       g_touch.active = false;
+      if (target == 50) { // game panel: taps and swipes
+        pl::modmenu::HudSurfaceSize gsz = pl::modmenu::getHudSurfaceSize();
+        gameTouch(g_touch.sx, g_touch.sy, e.x, e.y, gsz.width < 200.0f ? 1280.0f : gsz.width, gsz.height < 200.0f ? 720.0f : gsz.height);
+        return true;
+      }
       if (!moved) {
         switch (target) {
+        case 51: g_gameOpen = !g_gameOpen; break;
         case 2: // close full screen
           g_screenOpen = false;
           uiStopTyping();
@@ -4282,7 +4854,9 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
   const float H = sz.height < 200.0f ? 720.0f : sz.height;
 
   int target = 0;
-  if (g_screenOpen.load()) {
+  if (g_gameOpen && gameLayout(W, H).panel.has(e.x, e.y)) {
+    target = 50;
+  } else if (g_screenOpen.load()) {
     const ScreenLayout L = screenLayout(W, H);
     if (!L.panel.has(e.x, e.y)) return false;
     if (L.close.has(e.x, e.y)) target = 2;
@@ -4309,6 +4883,7 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
       return false;
     }()) {}
     else if (s.companion && L.pillHist.has(e.x, e.y)) target = 6;
+    else if (s.companion && L.pillGame.has(e.x, e.y)) target = 51;
     else if (s.companion && L.pillLook.has(e.x, e.y)) target = 13;
     else if (s.companion && L.pillMic.has(e.x, e.y)) target = 14;
     else if (s.companion && s.musicHud &&
