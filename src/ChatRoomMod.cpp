@@ -335,7 +335,7 @@ void dRect(CmdList &v, float x, float y, float w, float h, float rad, uint32_t c
 void dCircle(CmdList &v, float x, float y, float r, uint32_t col) {
   DrawCmd c;
   c.type = DrawType::CircleFilled;
-  c.x = x; c.y = y; c.w = r; c.color = col;
+  c.x = x; c.y = y; c.size = r; c.color = col;
   v.push_back(std::move(c));
 }
 void dText(CmdList &v, float x, float y, float size, uint32_t col, const std::string &t, float align = 0.0f) {
@@ -1126,6 +1126,76 @@ void gameTouch(float sx, float sy, float ex, float ey, float W, float H) {
   draw();
 }
 
+void dTri(CmdList &v, float x1, float y1, float x2, float y2, float x3, float y3, uint32_t col) {
+  DrawCmd c;
+  c.type = DrawType::TriangleFilled;
+  c.x = x1; c.y = y1; c.w = x2; c.h = y2; c.x3 = x3; c.y3 = y3; c.color = col;
+  v.push_back(std::move(c));
+}
+
+// A chess piece drawn from simple shapes. (cx, cy) = centre of the square, s = square size.
+// type 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king. g grows every shape a little (used for the outline).
+void drawShape(CmdList &v, float cx, float cy, float s, int type, uint32_t col, float g, uint32_t cut) {
+  auto R = [&](float x0, float y0, float x1, float y1, float rad) {
+    dRect(v, cx + (x0 - g) * s, cy + (y0 - g) * s, (x1 - x0 + 2 * g) * s, (y1 - y0 + 2 * g) * s, rad * s, col);
+  };
+  auto C = [&](float x, float y, float r) { dCircle(v, cx + x * s, cy + y * s, (r + g) * s, col); };
+  auto T = [&](float x1, float y1, float x2, float y2, float x3, float y3) {
+    // grow the triangle away from its centre
+    const float mx = (x1 + x2 + x3) / 3, my = (y1 + y2 + y3) / 3;
+    auto gx = [&](float x) { return x + (x >= mx ? g : -g); };
+    auto gy = [&](float y) { return y + (y >= my ? g : -g); };
+    dTri(v, cx + gx(x1) * s, cy + gy(y1) * s, cx + gx(x2) * s, cy + gy(y2) * s, cx + gx(x3) * s, cy + gy(y3) * s, col);
+  };
+  R(-0.30f, 0.26f, 0.30f, 0.36f, 0.04f); // base
+  switch (type) {
+    case 1: // pawn
+      C(0, -0.20f, 0.12f);
+      T(-0.17f, 0.27f, 0.17f, 0.27f, 0, -0.10f);
+      R(-0.14f, 0.12f, 0.14f, 0.27f, 0.02f);
+      break;
+    case 2: // knight
+      T(-0.22f, 0.27f, 0.22f, 0.27f, 0.02f, -0.30f);
+      T(-0.30f, 0.00f, 0.02f, -0.32f, 0.10f, 0.12f);
+      T(0.02f, -0.34f, 0.12f, -0.20f, 0.17f, -0.36f);
+      if (g == 0 && cut) dCircle(v, cx - 0.02f * s, cy - 0.15f * s, 0.035f * s, cut);
+      break;
+    case 3: // bishop
+      T(-0.19f, 0.27f, 0.19f, 0.27f, 0, -0.14f);
+      C(0, -0.22f, 0.12f);
+      C(0, -0.36f, 0.05f);
+      if (g == 0 && cut) dRect(v, cx - 0.01f * s, cy - 0.30f * s, 0.03f * s, 0.11f * s, 0, cut);
+      break;
+    case 4: // rook
+      R(-0.17f, -0.12f, 0.17f, 0.27f, 0.02f);
+      R(-0.24f, -0.26f, 0.24f, -0.12f, 0.02f);
+      R(-0.24f, -0.36f, -0.12f, -0.24f, 0.0f);
+      R(-0.06f, -0.36f, 0.06f, -0.24f, 0.0f);
+      R(0.12f, -0.36f, 0.24f, -0.24f, 0.0f);
+      break;
+    case 5: // queen
+      T(-0.24f, 0.27f, 0.24f, 0.27f, 0, -0.14f);
+      R(-0.22f, -0.02f, 0.22f, 0.27f, 0.03f);
+      C(-0.22f, -0.20f, 0.06f); C(-0.11f, -0.28f, 0.06f); C(0, -0.32f, 0.07f); C(0.11f, -0.28f, 0.06f); C(0.22f, -0.20f, 0.06f);
+      T(-0.22f, -0.14f, 0.22f, -0.14f, 0, 0.04f);
+      break;
+    default: // king
+      T(-0.22f, 0.27f, 0.22f, 0.27f, 0, -0.16f);
+      R(-0.20f, 0.00f, 0.20f, 0.27f, 0.03f);
+      C(0, -0.20f, 0.10f);
+      R(-0.025f, -0.42f, 0.025f, -0.26f, 0.0f);
+      R(-0.09f, -0.37f, 0.09f, -0.32f, 0.0f);
+      break;
+  }
+}
+void drawPiece(CmdList &v, float cx, float cy, float s, int type, bool white) {
+  const uint32_t fill = white ? 0xFFFFF7E8u : 0xFF3A2F52u;
+  const uint32_t edge = white ? 0xFF5A4B7Au : 0xFFE9D8FFu;
+  dRect(v, cx - 0.26f * s, cy + 0.34f * s, 0.52f * s, 0.07f * s, 0.035f * s, 0x2A000000u); // soft shadow
+  drawShape(v, cx, cy, s, type, edge, 0.03f, 0);
+  drawShape(v, cx, cy, s, type, fill, 0.0f, edge);
+}
+
 void gbtn(CmdList &v, const Rect &r, uint32_t bg, const std::string &t) { button(v, r, bg, t, 15); }
 
 void drawGames(CmdList &v, float W, float H) {
@@ -1151,24 +1221,34 @@ void drawGames(CmdList &v, float W, float H) {
   };
   if (g_gameKind == 0) {
     const ChessGame &c = g_chess;
-    static const char *names = "PNBRQK";
+    dRect(v, bx - 5, by - 5, cs * 8 + 10, cs * 8 + 10, 10, P.border);
+    int kingSq = -1;
+    if (csInCheck(c.pos, c.pos.w)) for (int i = 0; i < 64; ++i) if (c.pos.b[i] == (c.pos.w ? 6 : -6)) kingSq = i;
     for (int dr = 0; dr < 8; ++dr)
       for (int dc = 0; dc < 8; ++dc) {
         const int r = c.humanWhite ? dr : 7 - dr, cc = c.humanWhite ? dc : 7 - dc, sq = r * 8 + cc;
-        uint32_t col = ((r + cc) % 2 == 0) ? 0xFFF3E1E8u : 0xFFB98FAAu;
-        if (sq == c.lastF || sq == c.lastT) col = 0xFFF6E27Au;
+        const bool lightSq = ((r + cc) % 2 == 0);
+        uint32_t col = lightSq ? 0xFFF1E4D3u : 0xFF9C7BB5u;
+        if (sq == c.lastF || sq == c.lastT) col = lightSq ? 0xFFF6E88Au : 0xFFD9C45Au;
+        if (sq == kingSq) col = 0xFFE5707Au;
         if (sq == c.sel) col = 0xFF7FD9B5u;
-        dRect(v, bx + static_cast<float>(dc) * cs, by + static_cast<float>(dr) * cs, cs, cs, 0, col);
+        const float sx0 = bx + static_cast<float>(dc) * cs, sy0 = by + static_cast<float>(dr) * cs;
+        dRect(v, sx0, sy0, cs, cs, 0, col);
+        // coordinates on the edge of the board
+        if (dc == 0) dText(v, sx0 + 3, sy0 + cs * 0.24f, std::max(10.0f, cs * 0.22f), lightSq ? 0xFF9C7BB5u : 0xFFF1E4D3u, std::string(1, static_cast<char>('8' - r)));
+        if (dr == 7) dText(v, sx0 + cs - 4, sy0 + cs - 4, std::max(10.0f, cs * 0.22f), lightSq ? 0xFF9C7BB5u : 0xFFF1E4D3u, std::string(1, static_cast<char>('a' + cc)), -1.0f);
+        const float pxc = sx0 + cs * 0.5f, pyc = sy0 + cs * 0.5f;
         for (const auto &m : c.targets)
-          if (m.t == sq) dCircle(v, bx + (static_cast<float>(dc) + 0.5f) * cs, by + (static_cast<float>(dr) + 0.5f) * cs, cs * (c.pos.b[sq] ? 0.42f : 0.14f), c.pos.b[sq] ? 0x66E5484Du : 0xAA3DBE7Au);
+          if (m.t == sq && !c.pos.b[sq]) dCircle(v, pxc, pyc, cs * 0.13f, 0xAA3DBE7Au);
         const int pv = c.pos.b[sq];
-        if (pv) {
-          const float pxc = bx + (static_cast<float>(dc) + 0.5f) * cs, pyc = by + (static_cast<float>(dr) + 0.5f) * cs;
-          const bool white = pv > 0;
-          dCircle(v, pxc, pyc, cs * 0.39f, 0xFF3A2A4Eu);
-          dCircle(v, pxc, pyc, cs * 0.34f, white ? 0xFFFFFFFFu : 0xFF3F3556u);
-          dText(v, pxc, pyc + cs * 0.2f, cs * 0.52f, white ? 0xFF3A2A4Eu : 0xFFFFFFFFu, std::string(1, names[std::abs(pv) - 1]), -2.0f);
-        }
+        if (pv) drawPiece(v, pxc, pyc - cs * 0.03f, cs * 1.1f, std::abs(pv), pv > 0);
+        for (const auto &m : c.targets)
+          if (m.t == sq && pv) { // capture ring
+            dRect(v, sx0, sy0, cs, cs * 0.09f, 0, 0xCCE5484Du);
+            dRect(v, sx0, sy0 + cs * 0.91f, cs, cs * 0.09f, 0, 0xCCE5484Du);
+            dRect(v, sx0, sy0, cs * 0.09f, cs, 0, 0xCCE5484Du);
+            dRect(v, sx0 + cs * 0.91f, sy0, cs * 0.09f, cs, 0, 0xCCE5484Du);
+          }
       }
     static const char *lv[4] = {"Easy", "Medium", "Hard", "Expert"};
     statusLines(c.status, c.mp ? "With " + g_mp.fname + "  You: " + (c.humanWhite ? "White" : "Black")
@@ -1824,6 +1904,8 @@ void matchmakingStep() {
   HttpRes r = httpReq(std::string("https://ntfy.sh/levichatmm") + kGameKey[gi] + "/json?poll=1&since=40s", "GET", "", 12000);
   if (!r.error.empty() || r.status >= 400) return;
   size_t p = 0;
+  int others = 0;
+  bool sameId = false;
   while (p < r.body.size() && g_mmGame.load() == gi) {
     size_t e = r.body.find('\n', p);
     if (e == std::string::npos) e = r.body.size();
@@ -1834,7 +1916,9 @@ void matchmakingStep() {
     const std::vector<std::string> parts = splitBar(m.text, 3);
     if (parts.size() < 3 || parts[0] != "Q") continue;
     const std::string fid = cleanId(parts[1]);
-    if (fid.empty() || fid == g_myId) continue;
+    if (fid.empty()) continue;
+    if (fid == g_myId) { sameId = true; continue; }
+    ++others;
     if (g_myId < fid) { // the smaller ID starts the game, the other side auto-accepts
       std::string nick = safeField(parts[2]).substr(0, 16);
       { std::lock_guard<std::mutex> lock(g_mutex); ensureFriend(fid, nick); g_err = "Found " + nick + "! Starting..."; }
@@ -1845,6 +1929,11 @@ void matchmakingStep() {
       draw();
       return;
     }
+  }
+  if (g_mmGame.load() == gi) {
+    if (sameId && others == 0) setErr("Another phone uses the SAME ID as you. Give each phone a different ID (mod menu).");
+    else setErr(others ? "Found " + std::to_string(others) + " player(s), connecting..." : "Searching for a random player... (up to 60 s)");
+    draw();
   }
 }
 

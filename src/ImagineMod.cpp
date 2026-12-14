@@ -188,7 +188,7 @@ void dRect(CmdList &v, float x, float y, float w, float h, float rad, uint32_t c
 void dCircle(CmdList &v, float x, float y, float r, uint32_t col) {
   DrawCmd c;
   c.type = DrawType::CircleFilled;
-  c.x = x; c.y = y; c.w = r; c.color = col;
+  c.x = x; c.y = y; c.size = r; c.color = col;
   v.push_back(std::move(c));
 }
 void dText(CmdList &v, float x, float y, float size, uint32_t col, const std::string &t, float align = 0.0f) {
