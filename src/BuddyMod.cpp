@@ -116,11 +116,25 @@ int g_tab = 0, g_cat = 0, g_page = 0;
 std::map<std::string, int> g_xp;
 std::string g_active = "Mochi";
 float g_posX = 0.12f, g_posY = 0.62f;
+float g_curX = 0.12f, g_curY = 0.62f, g_tgtX = 0.12f;
+int g_face = 1;
+bool g_moving = false, g_dragging = false;
+double g_restUntil = 0, g_nextWander = 0, g_lastAction = 0;
 int g_scale = 1;
 bool g_talk = true, g_bar = true;
 int g_tasksDone = 0, g_totalPlayMin = 0;
 long g_day = 0;
-struct Task { int kind = 0, target = 1, reward = 10, progress = 0; bool claimed = false; };
+struct Task { int kind = 0, target = 1, reward = 10, progress = 0; bool claimed = false; int var = 0; };
+int g_server = 0;
+const char *kServerName[7] = {"Single-player", "Hive", "CubeCraft", "Lifeboat", "NetherGames", "Galaxite", "Other server"};
+const char *kModes[7][5] = {
+    {"a small house", "a cave", "diamonds", "an animal farm", "a new biome"},
+    {"BedWars", "SkyWars", "Murder Mystery", "Treasure Wars", "Just Build"},
+    {"EggWars", "SkyWars", "Lucky Islands", "KitPvP", "Parkour"},
+    {"Survival Games", "BedWars", "SkyWars", "Murder Mystery", "Build Battle"},
+    {"BedWars", "SkyWars", "Duels", "Practice", "Parkour"},
+    {"Bedwars", "Skywars", "Bridge", "Parkour", "a minigame"},
+    {"a minigame", "a PvP game", "a build game", "a parkour map", "a survival game"}};
 Task g_tasks[4];
 double g_playSec = 0, g_sessionSec = 0, g_dayPlaySec = 0;
 std::string g_bubble;
@@ -152,9 +166,9 @@ void saveState() {
   if (g_dir.empty()) return;
   std::ofstream f(g_dir + "/state.txt", std::ios::trunc);
   f << "active=" << g_active << "\nposx=" << g_posX << "\nposy=" << g_posY << "\nscale=" << g_scale << "\ntalk=" << g_talk
-    << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
+    << "\nserver=" << g_server << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
     << "\nfeeds=" << g_feedsToday << "\ndaySec=" << static_cast<long>(g_dayPlaySec) << "\n";
-  for (int i = 0; i < 4; ++i) f << "t" << i << "=" << g_tasks[i].kind << "," << g_tasks[i].target << "," << g_tasks[i].reward << "," << g_tasks[i].progress << "," << g_tasks[i].claimed << "\n";
+  for (int i = 0; i < 4; ++i) f << "t" << i << "=" << g_tasks[i].kind << "," << g_tasks[i].target << "," << g_tasks[i].reward << "," << g_tasks[i].progress << "," << g_tasks[i].claimed << "," << g_tasks[i].var << "\n";
   for (const auto &kv : g_xp) f << "xp." << kv.first << "=" << kv.second << "\n";
 }
 void loadState() {
@@ -170,6 +184,7 @@ void loadState() {
     else if (k == "scale") g_scale = std::clamp(std::atoi(v.c_str()), 0, 2);
     else if (k == "talk") g_talk = v == "1";
     else if (k == "bar") g_bar = v == "1";
+    else if (k == "server") g_server = std::clamp(std::atoi(v.c_str()), 0, 6);
     else if (k == "tasksDone") g_tasksDone = std::atoi(v.c_str());
     else if (k == "totalPlay") g_totalPlayMin = std::atoi(v.c_str());
     else if (k == "day") g_day = std::atol(v.c_str());
@@ -177,8 +192,9 @@ void loadState() {
     else if (k == "daySec") g_dayPlaySec = std::atof(v.c_str());
     else if (k.size() == 2 && k[0] == 't' && k[1] >= '0' && k[1] <= '3') {
       Task &t = g_tasks[k[1] - '0'];
-      int a = 0, b = 0, c = 0, d = 0, g = 0;
-      if (std::sscanf(v.c_str(), "%d,%d,%d,%d,%d", &a, &b, &c, &d, &g) == 5) { t.kind = a; t.target = b; t.reward = c; t.progress = d; t.claimed = g != 0; }
+      int a = 0, b = 0, c = 0, d = 0, g = 0, h = 0;
+      const int n = std::sscanf(v.c_str(), "%d,%d,%d,%d,%d,%d", &a, &b, &c, &d, &g, &h);
+      if (n >= 5) { t.kind = a; t.target = std::max(1, b); t.reward = c; t.progress = d; t.claimed = g != 0; t.var = n >= 6 ? h : 0; }
     } else if (k.rfind("xp.", 0) == 0) g_xp[k.substr(3)] = std::atoi(v.c_str());
   }
 }
@@ -190,23 +206,32 @@ long todayId() {
   return static_cast<long>(lt.tm_year) * 1000 + lt.tm_yday;
 }
 // Task kinds: 0 check-in, 1 play minutes, 2 pet, 3 feed, 4 long session, 5 catch stars
+void makeServerTask(long day, bool keepClaimed) {
+  if (keepClaimed && g_tasks[2].claimed) return;
+  uint32_t seed = static_cast<uint32_t>(day) * 2246822519u + static_cast<uint32_t>(g_server) * 3266489917u + 7u;
+  seed = seed * 1664525u + 1013904223u;
+  const int tmpl = static_cast<int>((seed >> 16) % 4);
+  seed = seed * 1664525u + 1013904223u;
+  const int mode = static_cast<int>((seed >> 16) % 5);
+  const int rew[4] = {50, 35, 45, 30};
+  g_tasks[2] = {6, 1, rew[tmpl], 0, false, tmpl * 8 + mode};
+}
 void makeTasks(long day) {
   g_day = day;
   g_feedsToday = 0;
   g_dayPlaySec = 0;
   uint32_t seed = static_cast<uint32_t>(day) * 2654435761u;
   auto pick = [&](int n) { seed = seed * 1664525u + 1013904223u; return static_cast<int>((seed >> 16) % static_cast<uint32_t>(n)); };
-  g_tasks[0] = {0, 1, 15, 0, false};
+  g_tasks[0] = {0, 1, 15, 0, false, 0};
   const int pm[3] = {10, 20, 30}, pr[3] = {30, 50, 80};
   const int a = pick(3);
-  g_tasks[1] = {1, pm[a], pr[a], 0, false};
-  const int pt[2] = {10, 25}, prr[2] = {20, 40};
-  const int b = pick(2);
-  g_tasks[2] = {2, pt[b], prr[b], 0, false};
-  const int k = pick(3);
-  if (k == 0) { const int c = pick(2); const int ft[2] = {1, 2}, fr[2] = {15, 25}; g_tasks[3] = {3, ft[c], fr[c], 0, false}; }
-  else if (k == 1) { const int c = pick(3); const int st[3] = {30, 45, 60}, sr[3] = {40, 60, 90}; g_tasks[3] = {4, st[c], sr[c], 0, false}; }
-  else g_tasks[3] = {5, 3, 40, 0, false};
+  g_tasks[1] = {1, pm[a], pr[a], 0, false, 0};
+  makeServerTask(day, false);
+  const int k = pick(4);
+  if (k == 0) { const int pt[2] = {10, 25}, prr[2] = {20, 40}; const int b = pick(2); g_tasks[3] = {2, pt[b], prr[b], 0, false, 0}; }
+  else if (k == 1) { const int c = pick(2); const int ft[2] = {1, 2}, fr[2] = {15, 25}; g_tasks[3] = {3, ft[c], fr[c], 0, false, 0}; }
+  else if (k == 2) { const int c = pick(3); const int st[3] = {30, 45, 60}, sr[3] = {40, 60, 90}; g_tasks[3] = {4, st[c], sr[c], 0, false, 0}; }
+  else g_tasks[3] = {5, 3, 40, 0, false, 0};
 }
 
 // ------------------------------------------------------------------ talking
@@ -288,6 +313,15 @@ std::string taskText(const Task &t) {
     case 2: return "Pet your buddy " + std::to_string(t.target) + " times";
     case 3: return "Feed your buddy " + std::to_string(t.target) + " time" + (t.target > 1 ? "s" : "");
     case 4: return "Stay in one session for " + std::to_string(t.target) + " min";
+    case 6: {
+      const char *m = kModes[g_server][t.var % 8 % 5];
+      switch (t.var / 8) {
+        case 0: return g_server == 0 ? std::string("Build ") + m : std::string("Win a game of ") + m;
+        case 1: return g_server == 0 ? std::string("Find ") + m : std::string("Play 3 rounds of ") + m;
+        case 2: return g_server == 0 ? std::string("Explore ") + m : std::string("Get 3 kills in ") + m;
+        default: return g_server == 0 ? std::string("Visit ") + m : std::string("Play ") + m + " with a friend";
+      }
+    }
     default: return "Catch " + std::to_string(t.target) + " shooting stars";
   }
 }
@@ -321,19 +355,29 @@ void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, fl
 
 // A chibi buddy built from simple shapes. (cx, cy) = centre of the figure, s = size in px.
 // emo 0 normal, 1 happy, 2 sleepy.  stage 0..2 adds accessories.
-void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int stage, double t, int emo, float hop) {
+void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int stage, double t, int emo, float hop, float walk = 0.0f, int face = 1) {
   s *= 1.0f + 0.08f * static_cast<float>(stage);
   cy += static_cast<float>(std::sin(t * 2.2)) * 0.018f * s - hop * s;
+  if (walk > 0.0f) cy -= std::fabs(static_cast<float>(std::sin(t * 11.0))) * 0.045f * s;
   const uint32_t body = sp.c1, belly = sp.c2, acc = sp.c3, dark = 0xFF2A2233u;
   const bool chibi = sp.cat == 3, hero = sp.cat == 2;
   const uint32_t skin = 0xFFFFE0C8u;
   const uint32_t headCol = (chibi || hero) ? skin : body;
-  auto R = [&](float x0, float y0, float x1, float y1, float rad, uint32_t col) { dRect(v, cx + x0 * s, cy + y0 * s, (x1 - x0) * s, (y1 - y0) * s, rad * s, col); };
-  auto C = [&](float x, float y, float r, uint32_t col) { dCircle(v, cx + x * s, cy + y * s, r * s, col); };
-  auto T = [&](float x1, float y1, float x2, float y2, float x3, float y3, uint32_t col) { dTri(v, cx + x1 * s, cy + y1 * s, cx + x2 * s, cy + y2 * s, cx + x3 * s, cy + y3 * s, col); };
+  const float fl = face < 0 ? -1.0f : 1.0f;
+  const float lean = walk * 0.03f * fl;
+  auto R = [&](float x0, float y0, float x1, float y1, float rad, uint32_t col) {
+    const float a = (fl > 0 ? x0 : -x1) + lean, b = (fl > 0 ? x1 : -x0) + lean;
+    dRect(v, cx + a * s, cy + y0 * s, (b - a) * s, (y1 - y0) * s, rad * s, col);
+  };
+  auto C = [&](float x, float y, float r, uint32_t col) { dCircle(v, cx + (x * fl + lean) * s, cy + y * s, r * s, col); };
+  auto T = [&](float x1, float y1, float x2, float y2, float x3, float y3, uint32_t col) {
+    dTri(v, cx + (x1 * fl + lean) * s, cy + y1 * s, cx + (x2 * fl + lean) * s, cy + y2 * s, cx + (x3 * fl + lean) * s, cy + y3 * s, col);
+  };
+  const float step = static_cast<float>(std::sin(t * 11.0)) * walk;
   const float wag = static_cast<float>(std::sin(t * 4.0)) * 0.05f;
 
   R(-0.20f, 0.42f, 0.20f, 0.48f, 0.03f, 0x30000000u); // shadow
+  if (walk > 0.0f) for (int i = 0; i < 3; ++i) { const float ph = static_cast<float>(std::fmod(t * 2.0 + i * 0.33, 1.0)); C(-0.25f * fl - ph * 0.3f * fl, 0.46f - ph * 0.08f, 0.035f * (1.0f - ph), alphaOf(0xFFFFFFu, static_cast<int>(120 * (1.0f - ph)))); }
   // stage 2+: aura
   if (stage >= 2) {
     for (int i = 0; i < 3; ++i) C(0, 0.05f, 0.55f - 0.05f * static_cast<float>(i), alphaOf(acc, 22 + 10 * i));
@@ -391,7 +435,7 @@ void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int s
     R(-0.19f, 0.04f, 0.19f, 0.40f, 0.10f, outfit);
     if (!chibi && !hero) C(0, 0.22f, 0.11f, belly);
     if (chibi) { R(-0.13f, 0.04f, 0.13f, 0.12f, 0.03f, 0xFFFFFFFFu); T(-0.20f, 0.40f, 0.20f, 0.40f, 0.0f, 0.46f, shade(outfit, 0.9f)); }
-    C(-0.11f, 0.43f, 0.06f, shade(outfit, 0.8f)); C(0.11f, 0.43f, 0.06f, shade(outfit, 0.8f));
+    C(-0.11f, 0.43f - std::max(0.0f, step) * 0.07f, 0.06f, shade(outfit, 0.8f)); C(0.11f, 0.43f - std::max(0.0f, -step) * 0.07f, 0.06f, shade(outfit, 0.8f));
   }
   const float armUp = emo == 1 ? -0.10f : 0.0f;
   C(-0.22f, 0.18f + armUp, 0.055f, headCol == skin ? skin : body);
@@ -399,7 +443,7 @@ void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int s
   if (hero) { C(0, 0.18f, 0.06f, acc); T(-0.04f, 0.17f, 0.04f, 0.17f, 0.0f, 0.10f, 0xFFFFE066u); }
   if (sp.shape == 5) { R(-0.19f, 0.02f, 0.19f, 0.40f, 0.12f, body); C(0, 0.22f, 0.15f, belly); }
   // head
-  const float hr = chibi ? 0.33f : 0.31f;
+  const float hr = chibi ? 0.38f : 0.36f;
   C(0, -0.14f, hr, headCol);
   if (sp.shape == 5) { C(0, -0.10f, 0.22f, belly); T(-0.05f, -0.06f, 0.05f, -0.06f, 0.0f, 0.0f, acc); }
   if (sp.shape == 4) { C(-0.12f, -0.12f, 0.075f, acc); C(0.12f, -0.12f, 0.075f, acc); }
@@ -416,23 +460,24 @@ void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int s
     C(0, -0.30f, 0.30f, 0x00000000u);
   }
   // eyes
-  const float ey = -0.10f, ex = 0.115f;
+  const float ey = -0.09f, ex = 0.13f;
   const bool blink = nowS() < g_blinkAt;
   if (emo == 2 || blink) {
     R(-ex - 0.05f, ey, -ex + 0.05f, ey + 0.016f, 0.01f, dark); R(ex - 0.05f, ey, ex + 0.05f, ey + 0.016f, 0.01f, dark);
   } else if (emo == 1) {
     dText(v, cx - ex * s, cy + (ey + 0.055f) * s, 0.2f * s, dark, "^", -2.0f); dText(v, cx + ex * s, cy + (ey + 0.055f) * s, 0.2f * s, dark, "^", -2.0f);
   } else {
-    const float er = (chibi ? 0.075f : 0.065f);
+    const float er = (chibi ? 0.095f : 0.085f);
     if (hero) { C(-ex, ey - 0.02f, er, 0xFFFFFFFFu); C(ex, ey - 0.02f, er, 0xFFFFFFFFu); C(-ex, ey - 0.02f, er * 0.5f, dark); C(ex, ey - 0.02f, er * 0.5f, dark); }
     else {
       C(-ex, ey, er, dark); C(ex, ey, er, dark);
-      C(-ex + 0.02f, ey - 0.025f, er * 0.38f, 0xFFFFFFFFu); C(ex + 0.02f, ey - 0.025f, er * 0.38f, 0xFFFFFFFFu);
+      C(-ex + 0.025f, ey - 0.03f, er * 0.42f, 0xFFFFFFFFu); C(ex + 0.025f, ey - 0.03f, er * 0.42f, 0xFFFFFFFFu);
+      C(-ex - 0.02f, ey + 0.03f, er * 0.18f, 0xCCFFFFFFu); C(ex - 0.02f, ey + 0.03f, er * 0.18f, 0xCCFFFFFFu);
       if (chibi) { C(-ex, ey + 0.02f, er * 0.55f, shade(acc, 0.9f)); C(ex, ey + 0.02f, er * 0.55f, shade(acc, 0.9f)); C(-ex - 0.015f, ey - 0.03f, er * 0.3f, 0xFFFFFFFFu); C(ex - 0.015f, ey - 0.03f, er * 0.3f, 0xFFFFFFFFu); }
     }
   }
   // cheeks + mouth
-  C(-0.20f, 0.0f, 0.04f, 0x66FF7F9Fu); C(0.20f, 0.0f, 0.04f, 0x66FF7F9Fu);
+  C(-0.23f, 0.02f, 0.055f, 0x77FF7F9Fu); C(0.23f, 0.02f, 0.055f, 0x77FF7F9Fu);
   if (emo == 1) T(-0.04f, 0.0f, 0.04f, 0.0f, 0.0f, 0.06f, 0xFFB03A55u);
   else if (emo == 2) C(0.0f, 0.03f, 0.014f, dark);
   else R(-0.03f, 0.02f, 0.03f, 0.035f, 0.01f, dark);
@@ -444,6 +489,12 @@ void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int s
   if (stage >= 2) { // crown
     R(-0.15f, -0.50f, 0.15f, -0.43f, 0.01f, 0xFFFFD43Bu);
     T(-0.15f, -0.50f, -0.10f, -0.50f, -0.125f, -0.60f, 0xFFFFD43Bu); T(-0.03f, -0.50f, 0.03f, -0.50f, 0.0f, -0.62f, 0xFFFFD43Bu); T(0.10f, -0.50f, 0.15f, -0.50f, 0.125f, -0.60f, 0xFFFFD43Bu);
+  }
+  if (emo == 1) for (int i = 0; i < 3; ++i) { // floating hearts
+    const float ph = static_cast<float>(std::fmod(t * 1.3 + i * 0.33, 1.0));
+    const float hx = (i - 1) * 0.22f, hy = -0.55f - ph * 0.35f;
+    const int al = static_cast<int>(230 * (1.0f - ph));
+    C(hx - 0.025f, hy, 0.03f, alphaOf(0xFF5C8Au, al)); C(hx + 0.025f, hy, 0.03f, alphaOf(0xFF5C8Au, al)); T(hx - 0.054f, hy + 0.01f, hx + 0.054f, hy + 0.01f, hx, hy + 0.07f, alphaOf(0xFF5C8Au, al));
   }
   if (emo == 2) dText(v, cx + 0.30f * s, cy - 0.45f * s, 0.18f * s, 0xFFCCE0FFu, "z", 0.0f);
 }
@@ -511,7 +562,7 @@ void surface(float &w, float &h) {
 float buddySize(float H) { return H * (g_scale == 0 ? 0.20f : g_scale == 2 ? 0.34f : 0.26f); }
 Rect buddyRect(float W, float H) {
   const float s = buddySize(H);
-  return {g_posX * W - s * 0.55f, g_posY * H - s * 0.7f, s * 1.1f, s * 1.25f};
+  return {g_curX * W - s * 0.55f, g_curY * H - s * 0.7f, s * 1.1f, s * 1.25f};
 }
 
 // ------------------------------------------------------------------ main draw (lock held)
@@ -524,10 +575,10 @@ void render() {
     Species &sp = activeSp();
     const int lvl = levelOf(xpOf(sp.name)), stage = stageOfLevel(lvl);
     const float s = buddySize(H);
-    const float bx = g_posX * W, by = g_posY * H;
-    const bool sleepy = t - g_hopUntil > 90.0 && g_sessionSec > 0 && false;
+    const float bx = g_curX * W, by = g_curY * H;
+    const bool sleepy = !g_moving && !g_dragging && t - g_lastAction > 75.0 && t > g_hopUntil;
     const float hop = t < g_hopUntil ? 0.12f * static_cast<float>(std::fabs(std::sin((g_hopUntil - t) * 9))) : 0.0f;
-    drawBuddy(v, bx, by, s, sp, stage, t, t < g_hopUntil ? 1 : (sleepy ? 2 : 0), hop);
+    drawBuddy(v, bx, by, s, sp, stage, t, t < g_hopUntil ? 1 : (sleepy ? 2 : 0), hop, g_moving ? 1.0f : 0.0f, g_face);
     if (g_bar && !g_panel) {
       const float bw = s * 0.9f;
       dRect(v, bx - bw / 2, by + s * 0.55f, bw, 8, 4, 0x88000000u);
@@ -583,9 +634,10 @@ void render() {
         const float bw = l.content.w - 140;
         dRect(v, l.content.x + 12, y + 40, bw, 12, 6, 0xFF1B1530u);
         dRect(v, l.content.x + 12, y + 40, bw * std::clamp(static_cast<float>(tk.progress) / static_cast<float>(tk.target), 0.0f, 1.0f), 12, 6, 0xFF3DBE7Au);
-        dText(v, l.content.x + 12, y + 62, 13, 0xFFCCCCFFu, std::to_string(tk.progress) + " / " + std::to_string(tk.target) + "   Reward: " + std::to_string(tk.reward) + " XP");
+        dText(v, l.content.x + 12, y + 62, 13, 0xFFCCCCFFu, (tk.kind == 6 ? std::string(kServerName[g_server]) + " task   " : std::to_string(tk.progress) + " / " + std::to_string(tk.target) + "   ") + "Reward: " + std::to_string(tk.reward) + " XP");
         const Rect cb = taskClaim(l, i);
         if (tk.claimed) button(v, cb, 0xFF4B4075u, "Done", 15);
+        else if (tk.kind == 6) button(v, cb, 0xFFEC4899u, "I did it!", 15);
         else button(v, cb, tk.progress >= tk.target ? 0xFFEC4899u : 0xFF5A5280u, "Claim", 15);
       }
     } else {
@@ -628,6 +680,22 @@ void tick(double dt) {
     saveState();
   }
   for (Task &tk : g_tasks) if (tk.kind == 4 && !tk.claimed) tk.progress = std::min(tk.target, static_cast<int>(g_sessionSec / 60.0));
+  {
+    const float fdt = static_cast<float>(dt);
+    float tx = g_tgtX, ty = g_posY;
+    if (g_dragging) { tx = g_posX; }
+    else if (t > g_nextWander && t > g_restUntil) {
+      if (rng() % 3 == 0) { g_restUntil = t + 5 + static_cast<double>(rng() % 10); }
+      else { g_tgtX = std::clamp(g_posX + (static_cast<float>(rng() % 200) / 200.0f - 0.5f) * 0.28f, 0.05f, 0.95f); }
+      g_nextWander = t + 4 + static_cast<double>(rng() % 8);
+    }
+    if (!g_dragging) tx = g_tgtX;
+    const float dx = tx - g_curX;
+    const float speed = g_dragging ? 0.45f : 0.10f;
+    g_moving = std::fabs(dx) > 0.006f && (g_dragging || t > g_restUntil);
+    if (g_moving) { g_curX += std::clamp(dx, -speed * fdt, speed * fdt); g_face = dx > 0 ? 1 : -1; }
+    g_curY += std::clamp(ty - g_curY, -0.5f * fdt, 0.5f * fdt);
+  }
   if (t > g_blinkAt + 3.0 + static_cast<double>(rng() % 3)) g_blinkAt = t + 0.15;
   if (g_nextTalk == 0) g_nextTalk = t + 6;
   if (t > g_nextTalk && t > g_bubbleUntil) {
@@ -666,6 +734,7 @@ int hitPanel(const Lay &l, float x, float y, int &arg) {
 
 void pet() {
   g_hopUntil = nowS() + 0.8;
+  g_lastAction = nowS();
   progress(2, 1);
   speak(1);
   if (activeSp().rarity == 0 || true) addXp(0);
@@ -682,8 +751,9 @@ bool onTouch(const pl::input::TouchEvent &e) {
     if (e.action == 3) { g_touch.active = false; return true; }
     if (g_touch.target == 100) { // buddy drag / tap
       if (isMove && (std::fabs(e.x - g_touch.sx) > 14 || std::fabs(e.y - g_touch.sy) > 14)) g_touch.drag = true;
+      if (g_touch.drag) g_dragging = true;
       if (g_touch.drag && (isMove || isUp)) { g_posX = std::clamp(e.x / W, 0.04f, 0.96f); g_posY = std::clamp(e.y / H, 0.1f, 0.96f); }
-      if (isUp) { if (!g_touch.drag) pet(); saveState(); g_touch.active = false; }
+      if (isUp) { if (!g_touch.drag) pet(); g_dragging = false; g_tgtX = g_posX; g_lastAction = nowS(); saveState(); g_touch.active = false; }
       return true;
     }
     if (g_touch.target == 101) { // star
@@ -712,7 +782,7 @@ bool onTouch(const pl::input::TouchEvent &e) {
       }
       case 5: g_page = std::max(0, g_page - 1); break;
       case 6: ++g_page; break;
-      case 7: claim(arg); break;
+      case 7: if (g_tasks[arg].kind == 6 && g_tasks[arg].progress < g_tasks[arg].target) g_tasks[arg].progress = g_tasks[arg].target; claim(arg); break;
       case 8: {
         if (g_feedsToday < 3) { ++g_feedsToday; addXp(5); progress(3, 1); }
         else toast("Your buddy is full for today!");
@@ -777,10 +847,11 @@ void onConfigChanged(std::string_view id, std::string_view key, std::string_view
   std::lock_guard<std::mutex> lock(g_m);
   const std::string v(value);
   if (key == "scale") g_scale = std::clamp(std::atoi(v.c_str()), 0, 2);
+  else if (key == "server") { g_server = std::clamp(std::atoi(v.c_str()), 0, 6); makeServerTask(g_day, true); }
   else if (key == "talk") g_talk = v == "true";
   else if (key == "bar") g_bar = v == "true";
   else if (key == "openPanel") g_panel = true;
-  else if (key == "resetPos") { g_posX = 0.12f; g_posY = 0.62f; }
+  else if (key == "resetPos") { g_posX = 0.12f; g_posY = 0.62f; g_tgtX = g_posX; g_curX = g_posX; g_curY = g_posY; }
   saveState();
 }
 
@@ -810,6 +881,7 @@ public:
       buildRoster();
       loadCustom(g_dir);
       loadState();
+      g_curX = g_tgtX = g_posX; g_curY = g_posY; g_lastAction = nowS();
       if (findSpecies(g_active) < 0 || g_roster[static_cast<size_t>(findSpecies(g_active))].name != g_active) g_active = g_roster[0].name;
       if (todayId() != g_day) makeTasks(todayId());
     }
@@ -822,6 +894,7 @@ public:
             .onToggle(onToggle)
             .config("openPanel", "Open Buddy menu (choose, tasks)", ConfigType::Button, "true")
             .config("scale", "Buddy size", ConfigType::Radio, std::to_string(g_scale), "Small,Medium,Large")
+            .config("server", "Where are you playing? (tasks change)", ConfigType::Radio, std::to_string(g_server), "Single-player,Hive,CubeCraft,Lifeboat,NetherGames,Galaxite,Other server")
             .config("talk", "Buddy talks (speech bubbles)", ConfigType::Toggle, g_talk ? "true" : "false")
             .config("bar", "Show name and XP bar", ConfigType::Toggle, g_bar ? "true" : "false")
             .config("resetPos", "Reset buddy position", ConfigType::Button, "true")

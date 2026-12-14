@@ -206,7 +206,7 @@ void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, fl
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, 0xFFFFFFFFu, label, -2.0f);
 }
 
-struct Lay { Rect panel, image, prompt, make, typeBtn, style, size, close; };
+struct Lay { Rect panel, image, prompt, make, typeBtn, style, size, yt, close; };
 Lay layout(float W, float H) {
   Lay l;
   const float pw = std::min(W - 16.0f, 860.0f), ph = std::min(H - 16.0f, 600.0f);
@@ -219,6 +219,7 @@ Lay layout(float W, float H) {
   l.make = {cx, l.panel.y + 208, cw, 44};
   l.style = {cx, l.panel.y + 262, cw, 40};
   l.size = {cx, l.panel.y + 310, cw, 40};
+  l.yt = {cx, l.panel.y + 358, cw, 40};
   l.close = {l.panel.x + pw - 96, l.panel.y + 8, 86, 36};
   return l;
 }
@@ -274,9 +275,10 @@ void draw() {
     button(v, l.make, g_busy.load() ? 0xFFB5A8D8u : 0xFFEC4899u, g_busy.load() ? "Painting..." : "Make picture", 19);
     button(v, l.style, 0xFF7C6FC4u, std::string("Style: ") + kStyles[g_style], 15);
     button(v, l.size, 0xFF7C6FC4u, std::string("Shape: ") + kSizes[g_size], 15);
+    button(v, l.yt, 0xFFE5484Du, "Search on YouTube", 15);
     std::string st = status;
     size_t per2 = std::max<size_t>(14, static_cast<size_t>(l.prompt.w / 8.5f));
-    float sy = l.panel.y + 376;
+    float sy = l.panel.y + 420;
     for (size_t p = 0; p < st.size() && sy < l.panel.y + l.panel.h - 8; p += per2, sy += 20)
       dText(v, l.prompt.x, sy, 15, 0xFF5B4B8Au, st.substr(p, per2));
   }
@@ -364,6 +366,44 @@ void stopTyping() { if (g_typing.exchange(false)) pl::input::hideKeyboard(); dra
 
 struct Touch { bool active = false; int pointer = -1, target = 0; } g_touch;
 
+// Opens YouTube (app or browser) with the prompt as the search text. Leaves the game, so the user must come back.
+void openYoutube() {
+  std::string q;
+  { std::lock_guard<std::mutex> lock(g_mutex); q = g_prompt; }
+  const std::string url = "https://www.youtube.com/results?search_query=" + urlEncode(q.empty() ? std::string("minecraft") : q);
+  std::thread([url]() {
+    if (!g_vm) return;
+    JNIEnv *env = nullptr;
+    bool at = false;
+    const jint st = g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+    if (st == JNI_EDETACHED) { if (LEVI_ATTACH(&env) != JNI_OK) return; at = true; }
+    else if (st != JNI_OK || !env) return;
+    env->PushLocalFrame(32);
+    auto clr = [&]() { if (env->ExceptionCheck()) env->ExceptionClear(); };
+    do {
+      jclass atc = env->FindClass("android/app/ActivityThread"); clr(); if (!atc) break;
+      jmethodID cur = env->GetStaticMethodID(atc, "currentApplication", "()Landroid/app/Application;"); clr(); if (!cur) break;
+      jobject app = env->CallStaticObjectMethod(atc, cur); clr(); if (!app) break;
+      jclass uric = env->FindClass("android/net/Uri");
+      jmethodID parse = env->GetStaticMethodID(uric, "parse", "(Ljava/lang/String;)Landroid/net/Uri;"); clr();
+      jobject uri = env->CallStaticObjectMethod(uric, parse, env->NewStringUTF(url.c_str())); clr();
+      jclass ic = env->FindClass("android/content/Intent");
+      jmethodID ictor = env->GetMethodID(ic, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V");
+      jmethodID addF = env->GetMethodID(ic, "addFlags", "(I)Landroid/content/Intent;"); clr();
+      if (!uri || !ictor || !addF) break;
+      jobject in = env->NewObject(ic, ictor, env->NewStringUTF("android.intent.action.VIEW"), uri); clr();
+      if (!in) break;
+      env->CallObjectMethod(in, addF, 0x10000000); clr();
+      jclass appc = env->GetObjectClass(app);
+      jmethodID sa = env->GetMethodID(appc, "startActivity", "(Landroid/content/Intent;)V"); clr();
+      if (sa) env->CallVoidMethod(app, sa, in);
+      clr();
+    } while (false);
+    env->PopLocalFrame(nullptr);
+    if (at) g_vm->DetachCurrentThread();
+  }).detach();
+}
+
 bool onTouch(const pl::input::TouchEvent &e) {
   if (g_shuttingDown.load() || !g_enabled.load() || !g_open.load()) return false;
   pl::modmenu::HudSurfaceSize sz = pl::modmenu::getHudSurfaceSize();
@@ -381,6 +421,7 @@ bool onTouch(const pl::input::TouchEvent &e) {
       else if (t == 4 && l.style.has(e.x, e.y)) { g_style = (g_style + 1) % 7; saveSettings(); draw(); }
       else if (t == 5 && l.size.has(e.x, e.y)) { g_size = (g_size + 1) % 3; saveSettings(); draw(); }
       else if (t == 6 && l.prompt.has(e.x, e.y)) startTyping();
+      else if (t == 7 && l.yt.has(e.x, e.y)) { stopTyping(); openYoutube(); }
     } else if (e.action == 3) {
       g_touch.active = false;
     }
@@ -393,6 +434,7 @@ bool onTouch(const pl::input::TouchEvent &e) {
   else if (l.make.has(e.x, e.y)) t = 3;
   else if (l.style.has(e.x, e.y)) t = 4;
   else if (l.size.has(e.x, e.y)) t = 5;
+  else if (l.yt.has(e.x, e.y)) t = 7;
   else if (l.prompt.has(e.x, e.y)) t = 6;
   g_touch = {true, e.pointerId, t};
   return true;
