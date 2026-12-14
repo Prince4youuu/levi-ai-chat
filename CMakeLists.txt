@@ -105,3 +105,21 @@ endif()
 target_link_options(levi_chat PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(levi_chat PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+# ---- fourth pack: Buddy Pack ----
+add_library(levi_buddy SHARED src/BuddyMod.cpp)
+target_include_directories(levi_buddy PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include")
+target_compile_definitions(levi_buddy PRIVATE FMT_HEADER_ONLY=1)
+target_compile_options(levi_buddy PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(levi_buddy PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(levi_buddy PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(levi_buddy PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(levi_buddy PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+    
