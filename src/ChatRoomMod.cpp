@@ -1950,10 +1950,12 @@ void sendMessage() {
   if (text.empty()) { draw(); return; }
   if (tab == 1) { // add friend
     const std::string id = cleanId(text);
-    std::lock_guard<std::mutex> lock(g_mutex);
-    if (id.size() < 3) g_err = "ID must be 3+ letters/numbers";
-    else if (id == g_myId) g_err = "That's your own ID";
-    else { ensureFriend(id, id); g_err = "Added " + id; }
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      if (id.size() < 3) g_err = "ID must be 3+ letters/numbers";
+      else if (id == g_myId) g_err = "That's your own ID";
+      else { ensureFriend(id, id); g_err = "Added " + id; }
+    }
     draw();
     return;
   }
@@ -1980,10 +1982,12 @@ void sendInvite() {
   if (g_myId.empty()) { setErr("Set YOUR ID in the mod menu first"); draw(); return; }
   if (topic().empty()) { setErr("Set a Room code first (mod menu)"); draw(); return; }
   sendRaw(inboxTopic(g_chan), "I|" + g_myId + "|" + safeField(asciiName()) + "|" + g_room);
-  std::lock_guard<std::mutex> lock(g_mutex);
-  Msg m; m.id = "l" + std::to_string(++g_localCounter); m.text = g_name + ": invited to room " + g_room;
-  g_dm[g_chan].push_back(m);
-  g_err = "Invite sent";
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Msg m; m.id = "l" + std::to_string(++g_localCounter); m.text = g_name + ": invited to room " + g_room;
+    g_dm[g_chan].push_back(m);
+    g_err = "Invite sent";
+  }
   draw();
 }
 
@@ -2189,7 +2193,7 @@ bool onTouch(const pl::input::TouchEvent &e) {
     else if (t == 8) { { std::lock_guard<std::mutex> lock(g_mutex); g_viewId.clear(); } draw(); }
     else if (t == 9 && l.tab[0].has(e.x, e.y)) { openChannel(""); }
     else if (t == 10 && l.tab[1].has(e.x, e.y)) { g_tab = 1; { std::lock_guard<std::mutex> lock(g_mutex); g_viewId.clear(); } draw(); }
-    else if (t == 11 && l.tab[2].has(e.x, e.y)) { std::lock_guard<std::mutex> lock(g_gameMutex); g_gameOpen = true; draw(); }
+    else if (t == 11 && l.tab[2].has(e.x, e.y)) { { std::lock_guard<std::mutex> lock(g_gameMutex); g_gameOpen = true; } draw(); }
     else if (t == 12 && l.btn[3].has(e.x, e.y)) sendInvite();
     else if (t == 13) openChannel(arg);
     else if (t == 14) {
