@@ -1,0 +1,864 @@
+// Buddy Pack - client-side HUD companions with XP, evolution, daily tasks and (for rare ones) dialogue.
+// Everything lives on the HUD layer: it works in any world or server because it never touches the game itself.
+#include <android/log.h>
+#include <jni.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <pl/Mod.hpp>
+#include <pl/Input.hpp>
+#include <pl/ModMenu.hpp>
+#include <pl/ModMenuConfig.hpp>
+
+namespace {
+
+constexpr const char *kModuleId = "levi_buddy.module";
+constexpr const char *kButtonId = "levi_buddy.btn_open";
+
+using DrawCmd = pl::modmenu::DrawCommand;
+using DrawType = pl::modmenu::DrawCommandType;
+using CmdList = std::vector<DrawCmd>;
+
+// ------------------------------------------------------------------ roster
+struct Species {
+  std::string name;
+  int cat = 0;     // 0 animal, 1 creature, 2 hero, 3 chibi
+  int rarity = 0;  // 0 common, 1 rare (talks!)
+  uint32_t c1 = 0xFFFFFFFF, c2 = 0xFFFFFFFF, c3 = 0xFFFFFFFF;
+  int shape = 0;
+  std::string evo[3];
+};
+const char *kCatName[4] = {"Animals", "Creatures", "Heroes", "Chibi"};
+const char *kSoundByShape[16] = {"Meow!", "Woof!", "Yip!", "*hop hop*", "*munch*", "Honk!", "*crackle*", "Blub!",
+                                 "*rustle*", "Zap!", "Rawr!", "Boo~", "Hyah!", "Nya~", "Hmph.", "Fufu~"};
+
+uint32_t rgb(uint32_t v) { return 0xFF000000u | v; }
+Species mk(const char *n, int cat, int rar, uint32_t a, uint32_t b, uint32_t c, int shape, const char *e1, const char *e2, const char *e3) {
+  Species s;
+  s.name = n; s.cat = cat; s.rarity = rar; s.c1 = rgb(a); s.c2 = rgb(b); s.c3 = rgb(c); s.shape = shape;
+  s.evo[0] = e1; s.evo[1] = e2; s.evo[2] = e3;
+  return s;
+}
+std::vector<Species> g_roster;
+
+void buildRoster() {
+  g_roster.clear();
+  // animals
+  g_roster.push_back(mk("Mochi", 0, 0, 0xF7E7CE, 0xFFFFFF, 0xF4A6B8, 0, "Kitten", "Mochi Cat", "Mochi Lord"));
+  g_roster.push_back(mk("Biscuit", 0, 0, 0xD9A066, 0xFFF1D6, 0x8B5A2B, 1, "Puppy", "Biscuit Dog", "Biscuit Guardian"));
+  g_roster.push_back(mk("Ember Fox", 0, 0, 0xF28C38, 0xFFF3E0, 0x5A2E12, 2, "Fox Kit", "Ember Fox", "Spirit Fox"));
+  g_roster.push_back(mk("Cloud Bunny", 0, 0, 0xFFFFFF, 0xFFD6E0, 0xFFB3C6, 3, "Baby Bunny", "Cloud Bunny", "Moon Bunny"));
+  g_roster.push_back(mk("Bamboo", 0, 0, 0xFFFFFF, 0xF2F2F2, 0x2B2B33, 4, "Cub", "Bamboo Panda", "Bamboo Sage"));
+  g_roster.push_back(mk("Waddles", 0, 0, 0x2F3A5F, 0xFFFFFF, 0xFFA630, 5, "Chick", "Waddles", "Emperor Waddles"));
+  // creatures (original designs)
+  g_roster.push_back(mk("Flaminy", 1, 0, 0xFF6B3D, 0xFFD27A, 0xFFB000, 6, "Sparkling", "Flaminy", "Infernoth"));
+  g_roster.push_back(mk("Aquaby", 1, 0, 0x4FA8F0, 0xD8F0FF, 0x2B6CC4, 7, "Droplet", "Aquaby", "Tidalord"));
+  g_roster.push_back(mk("Leafling", 1, 0, 0x6CCB5F, 0xE6F9C8, 0x2E8B3E, 8, "Sprout", "Leafling", "Verdantis"));
+  g_roster.push_back(mk("Sparkit", 1, 0, 0xFFD43B, 0xFFF3B0, 0x8A5A00, 9, "Zapling", "Sparkit", "Thunderking"));
+  g_roster.push_back(mk("Starwyrm", 1, 1, 0x7C5CFF, 0xDCD2FF, 0xFFD94D, 10, "Wyrmling", "Starwyrm", "Cosmic Wyrm"));
+  g_roster.push_back(mk("Voidling", 1, 1, 0x3B2A6B, 0xB69CFF, 0xFF6BD6, 11, "Wisp", "Voidling", "Void Sovereign"));
+  // heroes (original)
+  g_roster.push_back(mk("Captain Nova", 2, 0, 0x2F6BFF, 0xFFE2C4, 0xE63946, 12, "Rookie", "Captain Nova", "Nova Prime"));
+  g_roster.push_back(mk("Shadow Ranger", 2, 0, 0x2B2D42, 0xFFE2C4, 0x8D99AE, 12, "Scout", "Shadow Ranger", "Night Warden"));
+  g_roster.push_back(mk("Volt Striker", 2, 0, 0xFFC800, 0xFFE2C4, 0x1D3557, 12, "Spark", "Volt Striker", "Storm Striker"));
+  g_roster.push_back(mk("Lady Blaze", 2, 1, 0xD62839, 0xFFE2C4, 0xFFB703, 12, "Ember", "Lady Blaze", "Phoenix Queen"));
+  // chibi (original)
+  g_roster.push_back(mk("Sakura", 3, 0, 0xFF9EBB, 0xFFFFFF, 0xFF7FA6, 13, "Student", "Sakura", "Sakura Idol"));
+  g_roster.push_back(mk("Aoi", 3, 0, 0x6EA8FF, 0xFFFFFF, 0x3C6FE0, 15, "Student", "Aoi", "Aoi Star"));
+  g_roster.push_back(mk("Kuro", 3, 0, 0x4A4E69, 0xFFFFFF, 0x22223B, 14, "Trainee", "Kuro", "Kuro Ace"));
+  g_roster.push_back(mk("Luna", 3, 1, 0xB8A1FF, 0xFFFFFF, 0xE8E8FF, 13, "Dreamer", "Luna", "Moon Princess"));
+  // user roster: buddies.txt   name|category 0-3|rarity 0-1|body hex|belly hex|accent hex|shape 0-15
+}
+void loadCustom(const std::string &dir) {
+  std::ifstream f(dir + "/buddies.txt");
+  std::string line;
+  while (std::getline(f, line)) {
+    std::vector<std::string> p;
+    size_t a = 0;
+    while (true) {
+      const size_t b = line.find('|', a);
+      if (b == std::string::npos) { p.push_back(line.substr(a)); break; }
+      p.push_back(line.substr(a, b - a));
+      a = b + 1;
+    }
+    if (p.size() < 7 || p[0].empty()) continue;
+    auto hx = [](const std::string &s) { std::string t = s; if (!t.empty() && t[0] == '#') t.erase(0, 1); return static_cast<uint32_t>(std::strtoul(t.c_str(), nullptr, 16) & 0xFFFFFF); };
+    Species s = mk(p[0].substr(0, 14).c_str(), std::clamp(std::atoi(p[1].c_str()), 0, 3), std::clamp(std::atoi(p[2].c_str()), 0, 1),
+                   hx(p[3]), hx(p[4]), hx(p[5]), std::clamp(std::atoi(p[6].c_str()), 0, 15), "Baby", p[0].substr(0, 14).c_str(), "Legend");
+    g_roster.push_back(s);
+  }
+}
+
+// ------------------------------------------------------------------ state (ONE mutex; every helper below assumes it is held)
+std::mutex g_m;
+std::string g_dir;
+std::atomic<bool> g_enabled{false}, g_shutting{false};
+std::thread g_ticker;
+bool g_panel = false;
+int g_tab = 0, g_cat = 0, g_page = 0;
+std::map<std::string, int> g_xp;
+std::string g_active = "Mochi";
+float g_posX = 0.12f, g_posY = 0.62f;
+int g_scale = 1;
+bool g_talk = true, g_bar = true;
+int g_tasksDone = 0, g_totalPlayMin = 0;
+long g_day = 0;
+struct Task { int kind = 0, target = 1, reward = 10, progress = 0; bool claimed = false; };
+Task g_tasks[4];
+double g_playSec = 0, g_sessionSec = 0, g_dayPlaySec = 0;
+std::string g_bubble;
+double g_bubbleUntil = 0, g_nextTalk = 0, g_hopUntil = 0, g_blinkAt = 0, g_nextStar = 0, g_starUntil = 0;
+float g_starX = 0, g_starY = 0;
+std::string g_toast;
+double g_toastUntil = 0;
+int g_feedsToday = 0;
+
+double nowS() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+uint32_t rng() {
+  static uint32_t s = static_cast<uint32_t>(std::time(nullptr)) | 1u;
+  s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+  return s;
+}
+
+int findSpecies(const std::string &n) {
+  for (size_t i = 0; i < g_roster.size(); ++i) if (g_roster[i].name == n) return static_cast<int>(i);
+  return 0;
+}
+int levelOf(int xp) { return std::min(30, 1 + static_cast<int>(std::sqrt(std::max(0, xp) / 5.0))); }
+int xpAtLevel(int l) { return 5 * (l - 1) * (l - 1); }
+int stageOfLevel(int l) { return l >= 20 ? 2 : l >= 10 ? 1 : 0; }
+bool unlocked(const Species &s) { return s.rarity == 0 || g_tasksDone >= 5; }
+Species &activeSp() { return g_roster[static_cast<size_t>(findSpecies(g_active))]; }
+int xpOf(const std::string &n) { auto it = g_xp.find(n); return it == g_xp.end() ? 0 : it->second; }
+
+void saveState() {
+  if (g_dir.empty()) return;
+  std::ofstream f(g_dir + "/state.txt", std::ios::trunc);
+  f << "active=" << g_active << "\nposx=" << g_posX << "\nposy=" << g_posY << "\nscale=" << g_scale << "\ntalk=" << g_talk
+    << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
+    << "\nfeeds=" << g_feedsToday << "\ndaySec=" << static_cast<long>(g_dayPlaySec) << "\n";
+  for (int i = 0; i < 4; ++i) f << "t" << i << "=" << g_tasks[i].kind << "," << g_tasks[i].target << "," << g_tasks[i].reward << "," << g_tasks[i].progress << "," << g_tasks[i].claimed << "\n";
+  for (const auto &kv : g_xp) f << "xp." << kv.first << "=" << kv.second << "\n";
+}
+void loadState() {
+  std::ifstream f(g_dir + "/state.txt");
+  std::string line;
+  while (std::getline(f, line)) {
+    const size_t e = line.find('=');
+    if (e == std::string::npos) continue;
+    const std::string k = line.substr(0, e), v = line.substr(e + 1);
+    if (k == "active") g_active = v;
+    else if (k == "posx") g_posX = std::clamp(static_cast<float>(std::atof(v.c_str())), 0.0f, 0.95f);
+    else if (k == "posy") g_posY = std::clamp(static_cast<float>(std::atof(v.c_str())), 0.0f, 0.95f);
+    else if (k == "scale") g_scale = std::clamp(std::atoi(v.c_str()), 0, 2);
+    else if (k == "talk") g_talk = v == "1";
+    else if (k == "bar") g_bar = v == "1";
+    else if (k == "tasksDone") g_tasksDone = std::atoi(v.c_str());
+    else if (k == "totalPlay") g_totalPlayMin = std::atoi(v.c_str());
+    else if (k == "day") g_day = std::atol(v.c_str());
+    else if (k == "feeds") g_feedsToday = std::atoi(v.c_str());
+    else if (k == "daySec") g_dayPlaySec = std::atof(v.c_str());
+    else if (k.size() == 2 && k[0] == 't' && k[1] >= '0' && k[1] <= '3') {
+      Task &t = g_tasks[k[1] - '0'];
+      int a = 0, b = 0, c = 0, d = 0, g = 0;
+      if (std::sscanf(v.c_str(), "%d,%d,%d,%d,%d", &a, &b, &c, &d, &g) == 5) { t.kind = a; t.target = b; t.reward = c; t.progress = d; t.claimed = g != 0; }
+    } else if (k.rfind("xp.", 0) == 0) g_xp[k.substr(3)] = std::atoi(v.c_str());
+  }
+}
+
+long todayId() {
+  std::time_t t = std::time(nullptr);
+  std::tm lt{};
+  localtime_r(&t, &lt);
+  return static_cast<long>(lt.tm_year) * 1000 + lt.tm_yday;
+}
+// Task kinds: 0 check-in, 1 play minutes, 2 pet, 3 feed, 4 long session, 5 catch stars
+void makeTasks(long day) {
+  g_day = day;
+  g_feedsToday = 0;
+  g_dayPlaySec = 0;
+  uint32_t seed = static_cast<uint32_t>(day) * 2654435761u;
+  auto pick = [&](int n) { seed = seed * 1664525u + 1013904223u; return static_cast<int>((seed >> 16) % static_cast<uint32_t>(n)); };
+  g_tasks[0] = {0, 1, 15, 0, false};
+  const int pm[3] = {10, 20, 30}, pr[3] = {30, 50, 80};
+  const int a = pick(3);
+  g_tasks[1] = {1, pm[a], pr[a], 0, false};
+  const int pt[2] = {10, 25}, prr[2] = {20, 40};
+  const int b = pick(2);
+  g_tasks[2] = {2, pt[b], prr[b], 0, false};
+  const int k = pick(3);
+  if (k == 0) { const int c = pick(2); const int ft[2] = {1, 2}, fr[2] = {15, 25}; g_tasks[3] = {3, ft[c], fr[c], 0, false}; }
+  else if (k == 1) { const int c = pick(3); const int st[3] = {30, 45, 60}, sr[3] = {40, 60, 90}; g_tasks[3] = {4, st[c], sr[c], 0, false}; }
+  else g_tasks[3] = {5, 3, 40, 0, false};
+}
+
+// ------------------------------------------------------------------ talking
+void say(const std::string &text, double secs = 5.0) {
+  g_bubble = text;
+  g_bubbleUntil = nowS() + secs;
+}
+std::string timeFlavour() {
+  std::time_t t = std::time(nullptr);
+  std::tm lt{};
+  localtime_r(&t, &lt);
+  return lt.tm_hour < 5 ? "night" : lt.tm_hour < 12 ? "morning" : lt.tm_hour < 17 ? "day" : lt.tm_hour < 21 ? "evening" : "night";
+}
+// ctx: 0 idle, 1 tap, 2 level up, 3 evolve, 4 task done, 5 hello, 6 long session, 7 fed
+void speak(int ctx) {
+  if (!g_talk) return;
+  const Species &sp = activeSp();
+  if (sp.rarity == 0) {
+    if (ctx == 3) say("Whoa! I evolved into " + sp.evo[std::min(2, stageOfLevel(levelOf(xpOf(sp.name))))] + "!", 6);
+    else if (ctx == 2) say("Level up!", 4);
+    else if (ctx == 1 || ctx == 7 || ctx == 0) say(kSoundByShape[sp.shape], 2.5);
+    return;
+  }
+  static const char *idle[4][6] = {
+      {"The world smells like adventure!", "Can we find something shiny?", "I will guard you, always.", "My tail wiggles when you are near.", "Did you hear that? Just the wind.", "Snack break soon?"},
+      {"My spark feels stronger today!", "I sense strange energy around.", "Let us train together!", "Evolution is only the beginning.", "The stars hum when you play.", "Stay close, partner."},
+      {"A hero never gives up!", "Evil does not sleep, but neither do we.", "Stand tall, the team is with you.", "I have your back.", "Today we protect the world.", "Courage is a choice."},
+      {"Ehehe, you are doing great!", "Let us do our best together!", "I made a little wish for you.", "Do not forget to smile!", "This is such a fun adventure!", "Ganbatte, partner!"}};
+  static const char *tail[4] = {" *wags*", " *sparkles*", " Justice!", " Nya~"};
+  std::string n = sp.name;
+  const std::string tf = timeFlavour();
+  switch (ctx) {
+    case 0: {
+      if (tf == "night" && rng() % 3 == 0) say(std::string("It is late... get some rest soon, ok?") + tail[sp.cat], 6);
+      else if (tf == "morning" && rng() % 3 == 0) say(std::string("Good morning! Ready for today?") + tail[sp.cat], 6);
+      else say(idle[sp.cat][rng() % 6], 6);
+      break;
+    }
+    case 1: say(std::string("Hehe, that tickles!") + tail[sp.cat], 4); break;
+    case 2: say("Level up! I feel so strong now!", 5); break;
+    case 3: say("Look at me! I evolved into " + sp.evo[std::min(2, stageOfLevel(levelOf(xpOf(sp.name))))] + "!", 7); break;
+    case 4: say(std::string("Task complete! You are amazing!") + tail[sp.cat], 5); break;
+    case 5: say("Welcome back! I missed you, " + std::string("partner") + "!", 5); break;
+    case 6: say("You have played a long time. Stretch and drink water!", 7); break;
+    default: say(std::string("Yum! Thank you!") + tail[sp.cat], 4); break;
+  }
+}
+
+void toast(const std::string &t) { g_toast = t; g_toastUntil = nowS() + 3.5; }
+
+void addXp(int amount) {
+  Species &sp = activeSp();
+  const int before = levelOf(xpOf(sp.name));
+  g_xp[sp.name] = xpOf(sp.name) + amount;
+  const int after = levelOf(xpOf(sp.name));
+  if (after > before) {
+    if (stageOfLevel(after) > stageOfLevel(before)) { speak(3); toast(sp.name + " evolved into " + sp.evo[stageOfLevel(after)] + "!"); }
+    else { speak(2); toast(sp.name + " reached level " + std::to_string(after) + "!"); }
+  }
+}
+
+void progress(int kind, int amount) {
+  for (Task &t : g_tasks) if (t.kind == kind && !t.claimed && t.progress < t.target) t.progress = std::min(t.target, t.progress + amount);
+}
+void claim(int i) {
+  Task &t = g_tasks[i];
+  if (t.claimed || t.progress < t.target) return;
+  t.claimed = true;
+  ++g_tasksDone;
+  addXp(t.reward);
+  speak(4);
+  toast("+" + std::to_string(t.reward) + " XP for " + activeSp().name);
+  saveState();
+}
+std::string taskText(const Task &t) {
+  switch (t.kind) {
+    case 0: return "Open the Tasks page (daily check-in)";
+    case 1: return "Play for " + std::to_string(t.target) + " minutes";
+    case 2: return "Pet your buddy " + std::to_string(t.target) + " times";
+    case 3: return "Feed your buddy " + std::to_string(t.target) + " time" + (t.target > 1 ? "s" : "");
+    case 4: return "Stay in one session for " + std::to_string(t.target) + " min";
+    default: return "Catch " + std::to_string(t.target) + " shooting stars";
+  }
+}
+
+// ------------------------------------------------------------------ drawing helpers
+void dRect(CmdList &v, float x, float y, float w, float h, float rad, uint32_t col) {
+  DrawCmd c; c.type = DrawType::RectFilled; c.x = x; c.y = y; c.w = w; c.h = h; c.x3 = rad; c.color = col; v.push_back(std::move(c));
+}
+void dCircle(CmdList &v, float x, float y, float r, uint32_t col) {
+  DrawCmd c; c.type = DrawType::CircleFilled; c.x = x; c.y = y; c.size = r; c.color = col; v.push_back(std::move(c));
+}
+void dTri(CmdList &v, float x1, float y1, float x2, float y2, float x3, float y3, uint32_t col) {
+  DrawCmd c; c.type = DrawType::TriangleFilled; c.x = x1; c.y = y1; c.w = x2; c.h = y2; c.x3 = x3; c.y3 = y3; c.color = col; v.push_back(std::move(c));
+}
+void dText(CmdList &v, float x, float y, float size, uint32_t col, const std::string &t, float align = 0.0f) {
+  DrawCmd c; c.type = DrawType::Text; c.x = x; c.y = y; c.size = size; c.color = col; c.text = t; c.w = align; v.push_back(std::move(c));
+}
+struct Rect {
+  float x = 0, y = 0, w = 0, h = 0;
+  bool has(float px, float py) const { return px >= x && px <= x + w && py >= y && py <= y + h; }
+};
+uint32_t shade(uint32_t c, float k) {
+  auto ch = [&](int sh) { return static_cast<uint32_t>(std::clamp(static_cast<float>((c >> sh) & 255) * k, 0.0f, 255.0f)); };
+  return 0xFF000000u | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+uint32_t alphaOf(uint32_t c, int a) { return (static_cast<uint32_t>(a) << 24) | (c & 0xFFFFFFu); }
+void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
+  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 14.0f), bg);
+  dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, 0xFFFFFFFFu, label, -2.0f);
+}
+
+// A chibi buddy built from simple shapes. (cx, cy) = centre of the figure, s = size in px.
+// emo 0 normal, 1 happy, 2 sleepy.  stage 0..2 adds accessories.
+void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int stage, double t, int emo, float hop) {
+  s *= 1.0f + 0.08f * static_cast<float>(stage);
+  cy += static_cast<float>(std::sin(t * 2.2)) * 0.018f * s - hop * s;
+  const uint32_t body = sp.c1, belly = sp.c2, acc = sp.c3, dark = 0xFF2A2233u;
+  const bool chibi = sp.cat == 3, hero = sp.cat == 2;
+  const uint32_t skin = 0xFFFFE0C8u;
+  const uint32_t headCol = (chibi || hero) ? skin : body;
+  auto R = [&](float x0, float y0, float x1, float y1, float rad, uint32_t col) { dRect(v, cx + x0 * s, cy + y0 * s, (x1 - x0) * s, (y1 - y0) * s, rad * s, col); };
+  auto C = [&](float x, float y, float r, uint32_t col) { dCircle(v, cx + x * s, cy + y * s, r * s, col); };
+  auto T = [&](float x1, float y1, float x2, float y2, float x3, float y3, uint32_t col) { dTri(v, cx + x1 * s, cy + y1 * s, cx + x2 * s, cy + y2 * s, cx + x3 * s, cy + y3 * s, col); };
+  const float wag = static_cast<float>(std::sin(t * 4.0)) * 0.05f;
+
+  R(-0.20f, 0.42f, 0.20f, 0.48f, 0.03f, 0x30000000u); // shadow
+  // stage 2+: aura
+  if (stage >= 2) {
+    for (int i = 0; i < 3; ++i) C(0, 0.05f, 0.55f - 0.05f * static_cast<float>(i), alphaOf(acc, 22 + 10 * i));
+    for (int i = 0; i < 4; ++i) {
+      const float a = static_cast<float>(t) * 1.4f + static_cast<float>(i) * 1.5708f;
+      C(std::cos(a) * 0.5f, 0.0f + std::sin(a) * 0.4f, 0.025f, 0xFFFFF3B0u);
+    }
+  }
+  // back items: wings, cape, tail
+  if ((sp.cat == 1 && sp.shape != 7 && sp.shape != 8 && stage >= 1) || sp.shape == 10 || (stage >= 2 && (sp.cat == 3 || sp.cat == 2))) {
+    const float w = sp.shape == 10 ? 0.34f : 0.26f + 0.04f * static_cast<float>(stage);
+    const uint32_t wc = sp.shape == 10 ? shade(body, 0.8f) : alphaOf(0xFFFFFFu, 200);
+    T(-0.16f, 0.02f, -0.16f - w, -0.30f, -0.16f - w * 0.6f, 0.18f, wc);
+    T(0.16f, 0.02f, 0.16f + w, -0.30f, 0.16f + w * 0.6f, 0.18f, wc);
+  }
+  if (hero) T(-0.22f, 0.00f, 0.22f, 0.00f, 0.0f, 0.46f + wag * 0.4f, acc); // cape
+  switch (sp.shape) {
+    case 0: case 1: C(0.26f, 0.20f + wag, 0.07f, shade(body, 0.92f)); break;
+    case 2: C(0.28f, 0.14f + wag, 0.12f, body); C(0.33f, 0.09f + wag, 0.06f, 0xFFFFFFFFu); break;
+    case 3: C(0.20f, 0.36f, 0.05f, 0xFFFFFFFFu); break;
+    case 6: T(0.18f, 0.32f, 0.38f, 0.14f + wag, 0.20f, 0.42f, acc); C(0.38f, 0.12f + wag, 0.05f, 0xFFFFE066u); break;
+    case 7: case 9: case 10: case 8: T(0.18f, 0.32f, 0.40f, 0.22f + wag, 0.22f, 0.44f, shade(body, 0.85f)); break;
+    default: break;
+  }
+  if (chibi) { // back hair + twin tails
+    C(0, -0.16f, 0.36f, acc);
+    if (sp.shape == 13 || sp.shape == 15) { C(-0.34f, -0.02f + wag, 0.11f, acc); C(0.34f, -0.02f - wag, 0.11f, acc); C(-0.36f, 0.12f + wag, 0.08f, acc); C(0.36f, 0.12f - wag, 0.08f, acc); }
+    if (sp.shape == 15) R(-0.28f, -0.1f, 0.28f, 0.34f, 0.12f, acc);
+  }
+  // ears / head extras behind head
+  switch (sp.shape) {
+    case 0: T(-0.30f, -0.26f, -0.14f, -0.46f, -0.04f, -0.30f, body); T(0.30f, -0.26f, 0.14f, -0.46f, 0.04f, -0.30f, body);
+            T(-0.25f, -0.28f, -0.15f, -0.40f, -0.08f, -0.30f, 0xFFFFB3C6u); T(0.25f, -0.28f, 0.15f, -0.40f, 0.08f, -0.30f, 0xFFFFB3C6u); break;
+    case 1: R(-0.40f, -0.30f, -0.24f, 0.04f, 0.08f, acc); R(0.24f, -0.30f, 0.40f, 0.04f, 0.08f, acc); break;
+    case 2: T(-0.32f, -0.22f, -0.20f, -0.54f, -0.04f, -0.30f, body); T(0.32f, -0.22f, 0.20f, -0.54f, 0.04f, -0.30f, body);
+            T(-0.24f, -0.40f, -0.20f, -0.54f, -0.14f, -0.40f, acc); T(0.24f, -0.40f, 0.20f, -0.54f, 0.14f, -0.40f, acc); break;
+    case 3: R(-0.22f, -0.72f, -0.08f, -0.28f, 0.07f, body); R(0.08f, -0.72f, 0.22f, -0.28f, 0.07f, body);
+            R(-0.19f, -0.66f, -0.11f, -0.34f, 0.04f, acc); R(0.11f, -0.66f, 0.19f, -0.34f, 0.04f, acc); break;
+    case 4: C(-0.25f, -0.38f, 0.10f, acc); C(0.25f, -0.38f, 0.10f, acc); break;
+    case 6: T(-0.12f, -0.36f, 0.0f, -0.70f - 0.04f * wag, 0.12f, -0.36f, acc); T(-0.22f, -0.34f, -0.12f, -0.56f, -0.02f, -0.34f, 0xFFFF8A3Du); T(0.02f, -0.34f, 0.12f, -0.56f, 0.22f, -0.34f, 0xFFFF8A3Du); break;
+    case 7: T(-0.30f, -0.18f, -0.46f, -0.34f, -0.30f, -0.04f, acc); T(0.30f, -0.18f, 0.46f, -0.34f, 0.30f, -0.04f, acc); T(-0.06f, -0.44f, 0.0f, -0.62f, 0.06f, -0.44f, acc); break;
+    case 8: C(-0.08f, -0.50f, 0.10f, acc); C(0.10f, -0.54f, 0.12f, shade(acc, 1.2f)); R(-0.012f, -0.46f, 0.012f, -0.34f, 0, shade(acc, 0.8f)); break;
+    case 9: T(-0.28f, -0.28f, -0.34f, -0.62f, -0.12f, -0.38f, body); T(0.28f, -0.28f, 0.34f, -0.62f, 0.12f, -0.38f, body);
+            T(-0.34f, -0.62f, -0.26f, -0.50f, -0.40f, -0.50f, acc); T(0.34f, -0.62f, 0.26f, -0.50f, 0.40f, -0.50f, acc); break;
+    case 10: T(-0.26f, -0.30f, -0.34f, -0.56f, -0.12f, -0.36f, acc); T(0.26f, -0.30f, 0.34f, -0.56f, 0.12f, -0.36f, acc); break;
+    case 11: T(-0.20f, -0.34f, -0.10f, -0.56f, 0.0f, -0.36f, acc); T(0.20f, -0.34f, 0.10f, -0.56f, 0.0f, -0.36f, acc); break;
+    default: break;
+  }
+  // body
+  if (sp.shape == 11) { // ghost body
+    R(-0.22f, 0.0f, 0.22f, 0.34f, 0.10f, body);
+    C(-0.15f, 0.36f, 0.08f, body); C(0.0f, 0.38f, 0.08f, body); C(0.15f, 0.36f, 0.08f, body);
+  } else {
+    const uint32_t outfit = chibi ? sp.c1 : (hero ? body : body);
+    R(-0.19f, 0.04f, 0.19f, 0.40f, 0.10f, outfit);
+    if (!chibi && !hero) C(0, 0.22f, 0.11f, belly);
+    if (chibi) { R(-0.13f, 0.04f, 0.13f, 0.12f, 0.03f, 0xFFFFFFFFu); T(-0.20f, 0.40f, 0.20f, 0.40f, 0.0f, 0.46f, shade(outfit, 0.9f)); }
+    C(-0.11f, 0.43f, 0.06f, shade(outfit, 0.8f)); C(0.11f, 0.43f, 0.06f, shade(outfit, 0.8f));
+  }
+  const float armUp = emo == 1 ? -0.10f : 0.0f;
+  C(-0.22f, 0.18f + armUp, 0.055f, headCol == skin ? skin : body);
+  C(0.22f, 0.18f + armUp * (static_cast<float>(std::sin(t * 9)) > 0 ? 1.0f : 0.4f), 0.055f, headCol == skin ? skin : body);
+  if (hero) { C(0, 0.18f, 0.06f, acc); T(-0.04f, 0.17f, 0.04f, 0.17f, 0.0f, 0.10f, 0xFFFFE066u); }
+  if (sp.shape == 5) { R(-0.19f, 0.02f, 0.19f, 0.40f, 0.12f, body); C(0, 0.22f, 0.15f, belly); }
+  // head
+  const float hr = chibi ? 0.33f : 0.31f;
+  C(0, -0.14f, hr, headCol);
+  if (sp.shape == 5) { C(0, -0.10f, 0.22f, belly); T(-0.05f, -0.06f, 0.05f, -0.06f, 0.0f, 0.0f, acc); }
+  if (sp.shape == 4) { C(-0.12f, -0.12f, 0.075f, acc); C(0.12f, -0.12f, 0.075f, acc); }
+  if (sp.shape == 2) { T(-0.31f, -0.04f, -0.14f, 0.02f, -0.28f, 0.10f, belly); T(0.31f, -0.04f, 0.14f, 0.02f, 0.28f, 0.10f, belly); }
+  if (sp.shape <= 4 && sp.shape != 4) C(0, -0.04f, 0.10f, belly);
+  if (hero) { // mask
+    R(-0.27f, -0.22f, 0.27f, -0.06f, 0.07f, acc);
+    T(-0.27f, -0.22f, -0.12f, -0.22f, -0.20f, -0.34f, acc); T(0.27f, -0.22f, 0.12f, -0.22f, 0.20f, -0.34f, acc);
+  }
+  if (chibi) { // bangs
+    T(-0.32f, -0.20f, -0.05f, -0.20f, -0.20f, -0.46f, acc);
+    T(-0.10f, -0.20f, 0.14f, -0.20f, 0.02f, -0.48f, acc);
+    T(0.08f, -0.20f, 0.32f, -0.20f, 0.22f, -0.46f, acc);
+    C(0, -0.30f, 0.30f, 0x00000000u);
+  }
+  // eyes
+  const float ey = -0.10f, ex = 0.115f;
+  const bool blink = nowS() < g_blinkAt;
+  if (emo == 2 || blink) {
+    R(-ex - 0.05f, ey, -ex + 0.05f, ey + 0.016f, 0.01f, dark); R(ex - 0.05f, ey, ex + 0.05f, ey + 0.016f, 0.01f, dark);
+  } else if (emo == 1) {
+    dText(v, cx - ex * s, cy + (ey + 0.055f) * s, 0.2f * s, dark, "^", -2.0f); dText(v, cx + ex * s, cy + (ey + 0.055f) * s, 0.2f * s, dark, "^", -2.0f);
+  } else {
+    const float er = (chibi ? 0.075f : 0.065f);
+    if (hero) { C(-ex, ey - 0.02f, er, 0xFFFFFFFFu); C(ex, ey - 0.02f, er, 0xFFFFFFFFu); C(-ex, ey - 0.02f, er * 0.5f, dark); C(ex, ey - 0.02f, er * 0.5f, dark); }
+    else {
+      C(-ex, ey, er, dark); C(ex, ey, er, dark);
+      C(-ex + 0.02f, ey - 0.025f, er * 0.38f, 0xFFFFFFFFu); C(ex + 0.02f, ey - 0.025f, er * 0.38f, 0xFFFFFFFFu);
+      if (chibi) { C(-ex, ey + 0.02f, er * 0.55f, shade(acc, 0.9f)); C(ex, ey + 0.02f, er * 0.55f, shade(acc, 0.9f)); C(-ex - 0.015f, ey - 0.03f, er * 0.3f, 0xFFFFFFFFu); C(ex - 0.015f, ey - 0.03f, er * 0.3f, 0xFFFFFFFFu); }
+    }
+  }
+  // cheeks + mouth
+  C(-0.20f, 0.0f, 0.04f, 0x66FF7F9Fu); C(0.20f, 0.0f, 0.04f, 0x66FF7F9Fu);
+  if (emo == 1) T(-0.04f, 0.0f, 0.04f, 0.0f, 0.0f, 0.06f, 0xFFB03A55u);
+  else if (emo == 2) C(0.0f, 0.03f, 0.014f, dark);
+  else R(-0.03f, 0.02f, 0.03f, 0.035f, 0.01f, dark);
+  // hair top for chibi, drawn over the forehead
+  if (chibi && sp.shape == 14) { T(-0.30f, -0.26f, 0.30f, -0.26f, 0.0f, -0.52f, acc); }
+  // stage accessories
+  if (stage >= 1 && !chibi) R(-0.16f, 0.07f, 0.16f, 0.12f, 0.02f, acc == body ? 0xFFE63946u : acc); // scarf
+  if (stage >= 1 && chibi) { C(-0.22f, -0.40f, 0.05f, 0xFFFFFFFFu); C(0.22f, -0.40f, 0.05f, 0xFFFFFFFFu); } // hair ribbons
+  if (stage >= 2) { // crown
+    R(-0.15f, -0.50f, 0.15f, -0.43f, 0.01f, 0xFFFFD43Bu);
+    T(-0.15f, -0.50f, -0.10f, -0.50f, -0.125f, -0.60f, 0xFFFFD43Bu); T(-0.03f, -0.50f, 0.03f, -0.50f, 0.0f, -0.62f, 0xFFFFD43Bu); T(0.10f, -0.50f, 0.15f, -0.50f, 0.125f, -0.60f, 0xFFFFD43Bu);
+  }
+  if (emo == 2) dText(v, cx + 0.30f * s, cy - 0.45f * s, 0.18f * s, 0xFFCCE0FFu, "z", 0.0f);
+}
+
+void drawStar(CmdList &v, float x, float y, float r, double t) {
+  const float pulse = 1.0f + 0.12f * static_cast<float>(std::sin(t * 6));
+  dCircle(v, x, y, r * 1.5f * pulse, 0x33FFE066u);
+  dTri(v, x, y - r * pulse, x - r * 0.87f * pulse, y + r * 0.5f * pulse, x + r * 0.87f * pulse, y + r * 0.5f * pulse, 0xFFFFE066u);
+  dTri(v, x, y + r * pulse, x - r * 0.87f * pulse, y - r * 0.5f * pulse, x + r * 0.87f * pulse, y - r * 0.5f * pulse, 0xFFFFD43Bu);
+}
+
+void bubble(CmdList &v, float x, float y, const std::string &text, float W) {
+  std::vector<std::string> lines;
+  const size_t per = 26;
+  for (size_t p = 0; p < text.size() && lines.size() < 3;) {
+    size_t n = std::min(per, text.size() - p);
+    if (p + n < text.size()) { const size_t sp = text.rfind(' ', p + n); if (sp != std::string::npos && sp > p) n = sp - p; }
+    lines.push_back(text.substr(p, n));
+    p += n;
+    while (p < text.size() && text[p] == ' ') ++p;
+  }
+  size_t longest = 4;
+  for (auto &l : lines) longest = std::max(longest, l.size());
+  const float w = std::min(W - 16, static_cast<float>(longest) * 8.4f + 22), h = static_cast<float>(lines.size()) * 20.0f + 14;
+  float bx = std::clamp(x - w / 2, 6.0f, W - w - 6), by = y - h - 14;
+  dRect(v, bx - 2, by - 2, w + 4, h + 4, 14, 0xFF6D5BD0u);
+  dRect(v, bx, by, w, h, 12, 0xFFFFFFFFu);
+  dTri(v, x - 8, by + h - 1, x + 8, by + h - 1, x, by + h + 12, 0xFFFFFFFFu);
+  for (size_t i = 0; i < lines.size(); ++i) dText(v, bx + 11, by + 21 + static_cast<float>(i) * 20.0f, 16, 0xFF3A2A4Eu, lines[i]);
+}
+
+// ------------------------------------------------------------------ layout + hit tests
+struct Lay { Rect panel, close, tab[3], chip[4], card[6], prev, next, content; float cw = 0; };
+Lay layout(float W, float H) {
+  Lay l;
+  const float pw = std::min(W - 16.0f, 640.0f), ph = std::min(H - 16.0f, 430.0f);
+  l.panel = {(W - pw) / 2, (H - ph) / 2, pw, ph};
+  l.close = {l.panel.x + pw - 84, l.panel.y + 8, 76, 30};
+  const float tw = (pw - 20 - 2 * 6) / 3.0f;
+  for (int i = 0; i < 3; ++i) l.tab[i] = {l.panel.x + 10 + static_cast<float>(i) * (tw + 6), l.panel.y + 44, tw, 32};
+  l.content = {l.panel.x + 10, l.panel.y + 84, pw - 20, ph - 94};
+  const float cw = (l.content.w - 3 * 6) / 4.0f;
+  for (int i = 0; i < 4; ++i) l.chip[i] = {l.content.x + static_cast<float>(i) * (cw + 6), l.content.y, cw, 30};
+  const float gh = l.content.h - 30 - 8 - 34 - 8;
+  const float cardW = (l.content.w - 2 * 8) / 3.0f, cardH = (gh - 8) / 2.0f;
+  for (int i = 0; i < 6; ++i) l.card[i] = {l.content.x + static_cast<float>(i % 3) * (cardW + 8), l.content.y + 38 + static_cast<float>(i / 3) * (cardH + 8), cardW, cardH};
+  l.prev = {l.content.x, l.content.y + l.content.h - 34, 110, 34};
+  l.next = {l.content.x + l.content.w - 110, l.content.y + l.content.h - 34, 110, 34};
+  return l;
+}
+Rect taskClaim(const Lay &l, int i) { return {l.content.x + l.content.w - 104, l.content.y + 6 + static_cast<float>(i) * 74.0f + 20, 98, 34}; }
+Rect feedBtn(const Lay &l) { return {l.content.x + l.content.w * 0.52f, l.content.y + l.content.h - 90, l.content.w * 0.22f, 40}; }
+Rect petBtn(const Lay &l) { return {l.content.x + l.content.w * 0.76f, l.content.y + l.content.h - 90, l.content.w * 0.22f, 40}; }
+
+std::vector<int> catList() {
+  std::vector<int> out;
+  for (size_t i = 0; i < g_roster.size(); ++i) if (g_roster[i].cat == g_cat) out.push_back(static_cast<int>(i));
+  return out;
+}
+void surface(float &w, float &h) {
+  auto sz = pl::modmenu::getHudSurfaceSize();
+  w = sz.width < 200.0f ? 1280.0f : sz.width;
+  h = sz.height < 200.0f ? 720.0f : sz.height;
+}
+float buddySize(float H) { return H * (g_scale == 0 ? 0.20f : g_scale == 2 ? 0.34f : 0.26f); }
+Rect buddyRect(float W, float H) {
+  const float s = buddySize(H);
+  return {g_posX * W - s * 0.55f, g_posY * H - s * 0.7f, s * 1.1f, s * 1.25f};
+}
+
+// ------------------------------------------------------------------ main draw (lock held)
+void render() {
+  CmdList v;
+  float W, H;
+  surface(W, H);
+  const double t = nowS();
+  if (g_enabled.load()) {
+    Species &sp = activeSp();
+    const int lvl = levelOf(xpOf(sp.name)), stage = stageOfLevel(lvl);
+    const float s = buddySize(H);
+    const float bx = g_posX * W, by = g_posY * H;
+    const bool sleepy = t - g_hopUntil > 90.0 && g_sessionSec > 0 && false;
+    const float hop = t < g_hopUntil ? 0.12f * static_cast<float>(std::fabs(std::sin((g_hopUntil - t) * 9))) : 0.0f;
+    drawBuddy(v, bx, by, s, sp, stage, t, t < g_hopUntil ? 1 : (sleepy ? 2 : 0), hop);
+    if (g_bar && !g_panel) {
+      const float bw = s * 0.9f;
+      dRect(v, bx - bw / 2, by + s * 0.55f, bw, 8, 4, 0x88000000u);
+      const int a = xpAtLevel(lvl), b = lvl >= 30 ? xpAtLevel(30) + 1 : xpAtLevel(lvl + 1);
+      const float f = lvl >= 30 ? 1.0f : std::clamp(static_cast<float>(xpOf(sp.name) - a) / static_cast<float>(std::max(1, b - a)), 0.0f, 1.0f);
+      dRect(v, bx - bw / 2, by + s * 0.55f, bw * f, 8, 4, 0xFFEC4899u);
+      dText(v, bx, by + s * 0.55f + 26, 14, 0xFFFFFFFFu, sp.name + "  Lv " + std::to_string(lvl), -2.0f);
+    }
+    if (g_talk && t < g_bubbleUntil && !g_bubble.empty()) bubble(v, bx, by - s * 0.62f, g_bubble, W);
+    if (t < g_starUntil) drawStar(v, g_starX * W, g_starY * H, 20, t);
+    if (t < g_toastUntil) {
+      dRect(v, W / 2 - 170, 12, 340, 34, 17, 0xE0201A33u);
+      dText(v, W / 2, 35, 16, 0xFFFFFFFFu, g_toast, -2.0f);
+    }
+  }
+  if (g_enabled.load() && g_panel) {
+    const Lay l = layout(W, H);
+    dRect(v, l.panel.x - 2, l.panel.y - 2, l.panel.w + 4, l.panel.h + 4, 18, 0xFF6D5BD0u);
+    dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16, 0xF0201A33u);
+    dText(v, l.panel.x + 14, l.panel.y + 30, 20, 0xFFFFFFFFu, "Buddy Pack");
+    button(v, l.close, 0xFFE5484Du, "Close", 14);
+    const char *tabs[3] = {"Choose", "Tasks", "My Buddy"};
+    for (int i = 0; i < 3; ++i) button(v, l.tab[i], g_tab == i ? 0xFFEC4899u : 0xFF7C6FC4u, tabs[i], 15);
+    if (g_tab == 0) {
+      for (int i = 0; i < 4; ++i) button(v, l.chip[i], g_cat == i ? 0xFF3DBE7Au : 0xFF4B4075u, kCatName[i], 14);
+      const std::vector<int> list = catList();
+      const int pages = std::max(1, static_cast<int>((list.size() + 5) / 6));
+      g_page = std::clamp(g_page, 0, pages - 1);
+      for (int i = 0; i < 6; ++i) {
+        const size_t idx = static_cast<size_t>(g_page) * 6 + static_cast<size_t>(i);
+        if (idx >= list.size()) break;
+        const Species &c = g_roster[static_cast<size_t>(list[idx])];
+        const Rect r = l.card[i];
+        const bool sel = c.name == g_active;
+        dRect(v, r.x - (sel ? 2 : 0), r.y - (sel ? 2 : 0), r.w + (sel ? 4 : 0), r.h + (sel ? 4 : 0), 12, sel ? 0xFF3DBE7Au : 0x00000000u);
+        dRect(v, r.x, r.y, r.w, r.h, 10, 0xFF352C57u);
+        const int cl = levelOf(xpOf(c.name));
+        drawBuddy(v, r.x + r.w * 0.30f, r.y + r.h * 0.52f, r.h * 0.78f, c, stageOfLevel(cl), t, 0, 0);
+        dText(v, r.x + r.w * 0.56f, r.y + 24, 15, 0xFFFFFFFFu, c.name);
+        dText(v, r.x + r.w * 0.56f, r.y + 46, 13, 0xFFCCCCFFu, "Lv " + std::to_string(cl));
+        if (c.rarity == 1) dText(v, r.x + r.w * 0.56f, r.y + 66, 13, 0xFFFFD43Bu, "RARE - talks");
+        if (!unlocked(c)) { dRect(v, r.x, r.y, r.w, r.h, 10, 0xB0100A20u); dText(v, r.x + r.w / 2, r.y + r.h / 2, 14, 0xFFFFFFFFu, "Locked: finish 5 tasks", -2.0f); }
+      }
+      button(v, l.prev, 0xFF7C6FC4u, "< Prev", 15);
+      button(v, l.next, 0xFF7C6FC4u, "Next >", 15);
+      dText(v, l.content.x + l.content.w / 2, l.content.y + l.content.h - 12, 14, 0xFFCCCCFFu, "Page " + std::to_string(g_page + 1) + "/" + std::to_string(pages), -2.0f);
+    } else if (g_tab == 1) {
+      for (int i = 0; i < 4; ++i) {
+        const Task &tk = g_tasks[i];
+        const float y = l.content.y + 6 + static_cast<float>(i) * 74.0f;
+        dRect(v, l.content.x, y, l.content.w, 68, 12, 0xFF352C57u);
+        dText(v, l.content.x + 12, y + 24, 16, 0xFFFFFFFFu, taskText(tk));
+        const float bw = l.content.w - 140;
+        dRect(v, l.content.x + 12, y + 40, bw, 12, 6, 0xFF1B1530u);
+        dRect(v, l.content.x + 12, y + 40, bw * std::clamp(static_cast<float>(tk.progress) / static_cast<float>(tk.target), 0.0f, 1.0f), 12, 6, 0xFF3DBE7Au);
+        dText(v, l.content.x + 12, y + 62, 13, 0xFFCCCCFFu, std::to_string(tk.progress) + " / " + std::to_string(tk.target) + "   Reward: " + std::to_string(tk.reward) + " XP");
+        const Rect cb = taskClaim(l, i);
+        if (tk.claimed) button(v, cb, 0xFF4B4075u, "Done", 15);
+        else button(v, cb, tk.progress >= tk.target ? 0xFFEC4899u : 0xFF5A5280u, "Claim", 15);
+      }
+    } else {
+      const Species &c = activeSp();
+      const int cl = levelOf(xpOf(c.name)), st = stageOfLevel(cl);
+      dRect(v, l.content.x, l.content.y, l.content.w * 0.48f, l.content.h - 8, 14, 0xFF352C57u);
+      drawBuddy(v, l.content.x + l.content.w * 0.24f, l.content.y + l.content.h * 0.50f, l.content.h * 0.78f, c, st, t, t < g_hopUntil ? 1 : 0, 0);
+      const float tx = l.content.x + l.content.w * 0.52f;
+      dText(v, tx, l.content.y + 26, 22, 0xFFFFFFFFu, c.name);
+      dText(v, tx, l.content.y + 52, 16, 0xFFFFD43Bu, c.evo[st] + (c.rarity ? "  (RARE)" : ""));
+      dText(v, tx, l.content.y + 78, 16, 0xFFFFFFFFu, "Level " + std::to_string(cl) + (cl >= 30 ? " (MAX)" : ""));
+      const int a = xpAtLevel(cl), b = cl >= 30 ? a + 1 : xpAtLevel(cl + 1);
+      const float f = cl >= 30 ? 1.0f : std::clamp(static_cast<float>(xpOf(c.name) - a) / static_cast<float>(std::max(1, b - a)), 0.0f, 1.0f);
+      dRect(v, tx, l.content.y + 90, l.content.w * 0.46f, 14, 7, 0xFF1B1530u);
+      dRect(v, tx, l.content.y + 90, l.content.w * 0.46f * f, 14, 7, 0xFFEC4899u);
+      dText(v, tx, l.content.y + 124, 14, 0xFFCCCCFFu, "XP " + std::to_string(xpOf(c.name)) + (cl >= 30 ? "" : " / " + std::to_string(b)));
+      const int nextEvo = st == 0 ? 10 : st == 1 ? 20 : 0;
+      dText(v, tx, l.content.y + 146, 14, 0xFFCCCCFFu, nextEvo ? "Evolves at level " + std::to_string(nextEvo) : "Fully evolved!");
+      dText(v, tx, l.content.y + 168, 13, 0xFF9A8FC0u, c.rarity ? "Rare: talks about time, tasks, levels" : "Makes cute sounds. Rare ones talk!");
+      button(v, feedBtn(l), 0xFF3DBE7Au, "Feed", 16);
+      button(v, petBtn(l), 0xFFEC4899u, "Pet", 16);
+      dText(v, tx, l.content.y + l.content.h - 100, 13, 0xFF9A8FC0u, "Tasks done: " + std::to_string(g_tasksDone));
+    }
+  }
+  pl::modmenu::submitDrawCommands(kModuleId, v);
+}
+
+// ------------------------------------------------------------------ logic tick (lock held)
+void tick(double dt) {
+  const double t = nowS();
+  if (!g_enabled.load()) return;
+  if (todayId() != g_day) { makeTasks(todayId()); saveState(); }
+  g_playSec += dt; g_sessionSec += dt; g_dayPlaySec += dt;
+  if (g_playSec >= 60.0) { // each minute: passive xp + task progress
+    g_playSec -= 60.0;
+    ++g_totalPlayMin;
+    addXp(1);
+    progress(1, 1);
+    if (g_sessionSec / 60.0 >= 1) progress(4, 0);
+    saveState();
+  }
+  for (Task &tk : g_tasks) if (tk.kind == 4 && !tk.claimed) tk.progress = std::min(tk.target, static_cast<int>(g_sessionSec / 60.0));
+  if (t > g_blinkAt + 3.0 + static_cast<double>(rng() % 3)) g_blinkAt = t + 0.15;
+  if (g_nextTalk == 0) g_nextTalk = t + 6;
+  if (t > g_nextTalk && t > g_bubbleUntil) {
+    const bool rare = activeSp().rarity == 1;
+    if (g_sessionSec > 45 * 60 && rng() % 4 == 0 && rare) speak(6); else speak(0);
+    g_nextTalk = t + (rare ? 45 + rng() % 70 : 120 + rng() % 120);
+  }
+  if (t > g_nextStar && t > g_starUntil) {
+    g_starX = std::clamp(g_posX + (static_cast<float>(rng() % 100) / 100.0f - 0.5f) * 0.3f, 0.05f, 0.95f);
+    g_starY = std::clamp(g_posY - 0.15f - static_cast<float>(rng() % 100) / 700.0f, 0.1f, 0.9f);
+    g_starUntil = t + 10;
+    g_nextStar = t + 40 + rng() % 40;
+  }
+}
+
+// ------------------------------------------------------------------ input (lock held inside handlers)
+struct Touch { bool active = false; int pointer = -1; int target = 0, arg = 0; float sx = 0, sy = 0; bool drag = false; } g_touch;
+
+int hitPanel(const Lay &l, float x, float y, int &arg) {
+  arg = 0;
+  if (l.close.has(x, y)) return 1;
+  for (int i = 0; i < 3; ++i) if (l.tab[i].has(x, y)) { arg = i; return 2; }
+  if (g_tab == 0) {
+    for (int i = 0; i < 4; ++i) if (l.chip[i].has(x, y)) { arg = i; return 3; }
+    if (l.prev.has(x, y)) return 5;
+    if (l.next.has(x, y)) return 6;
+    for (int i = 0; i < 6; ++i) if (l.card[i].has(x, y)) { arg = i; return 4; }
+  } else if (g_tab == 1) {
+    for (int i = 0; i < 4; ++i) if (taskClaim(l, i).has(x, y)) { arg = i; return 7; }
+  } else {
+    if (feedBtn(l).has(x, y)) return 8;
+    if (petBtn(l).has(x, y)) return 9;
+  }
+  return 10; // inside panel, nothing
+}
+
+void pet() {
+  g_hopUntil = nowS() + 0.8;
+  progress(2, 1);
+  speak(1);
+  if (activeSp().rarity == 0 || true) addXp(0);
+}
+
+bool onTouch(const pl::input::TouchEvent &e) {
+  if (g_shutting.load() || !g_enabled.load()) return false;
+  std::lock_guard<std::mutex> lock(g_m);
+  float W, H;
+  surface(W, H);
+  const bool isDown = e.action == 0 || e.action == 5, isUp = e.action == 1 || e.action == 6, isMove = e.action == 2;
+  if (g_touch.active) {
+    if (e.pointerId != g_touch.pointer) return false;
+    if (e.action == 3) { g_touch.active = false; return true; }
+    if (g_touch.target == 100) { // buddy drag / tap
+      if (isMove && (std::fabs(e.x - g_touch.sx) > 14 || std::fabs(e.y - g_touch.sy) > 14)) g_touch.drag = true;
+      if (g_touch.drag && (isMove || isUp)) { g_posX = std::clamp(e.x / W, 0.04f, 0.96f); g_posY = std::clamp(e.y / H, 0.1f, 0.96f); }
+      if (isUp) { if (!g_touch.drag) pet(); saveState(); g_touch.active = false; }
+      return true;
+    }
+    if (g_touch.target == 101) { // star
+      if (isUp) { g_touch.active = false; }
+      return true;
+    }
+    if (!isUp) return true;
+    g_touch.active = false;
+    const Lay l = layout(W, H);
+    int arg;
+    const int hit = hitPanel(l, e.x, e.y, arg);
+    if (hit != g_touch.target || (hit >= 2 && hit <= 7 && arg != g_touch.arg)) return true;
+    switch (hit) {
+      case 1: g_panel = false; saveState(); break;
+      case 2: g_tab = arg; if (arg == 1) progress(0, 1); break;
+      case 3: g_cat = arg; g_page = 0; break;
+      case 4: {
+        const std::vector<int> list = catList();
+        const size_t idx = static_cast<size_t>(g_page) * 6 + static_cast<size_t>(arg);
+        if (idx < list.size()) {
+          const Species &c = g_roster[static_cast<size_t>(list[idx])];
+          if (unlocked(c)) { g_active = c.name; g_hopUntil = nowS() + 1.0; speak(5); saveState(); }
+          else toast("Finish 5 tasks to unlock rare buddies");
+        }
+        break;
+      }
+      case 5: g_page = std::max(0, g_page - 1); break;
+      case 6: ++g_page; break;
+      case 7: claim(arg); break;
+      case 8: {
+        if (g_feedsToday < 3) { ++g_feedsToday; addXp(5); progress(3, 1); }
+        else toast("Your buddy is full for today!");
+        g_hopUntil = nowS() + 0.8; speak(7); saveState();
+        break;
+      }
+      case 9: pet(); break;
+      default: break;
+    }
+    return true;
+  }
+  if (!isDown) return false;
+  if (g_panel) {
+    const Lay l = layout(W, H);
+    if (!l.panel.has(e.x, e.y)) return false;
+    int arg;
+    const int hit = hitPanel(l, e.x, e.y, arg);
+    g_touch = {true, e.pointerId, hit, arg, e.x, e.y, false};
+    return true;
+  }
+  const double t = nowS();
+  if (t < g_starUntil) {
+    const float dx = e.x - g_starX * W, dy = e.y - g_starY * H;
+    if (dx * dx + dy * dy < 40.0f * 40.0f) {
+      g_starUntil = 0;
+      progress(5, 1);
+      addXp(3);
+      toast("Caught a star! +3 XP");
+      g_touch = {true, e.pointerId, 101, 0, e.x, e.y, false};
+      return true;
+    }
+  }
+  if (buddyRect(W, H).has(e.x, e.y)) {
+    g_touch = {true, e.pointerId, 100, 0, e.x, e.y, false};
+    return true;
+  }
+  return false;
+}
+
+void ticker() {
+  auto last = std::chrono::steady_clock::now();
+  while (!g_shutting.load()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    const auto n = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(n - last).count();
+    last = n;
+    std::lock_guard<std::mutex> lock(g_m);
+    tick(dt);
+    render();
+  }
+}
+
+void onToggle(std::string_view id, bool on) {
+  if (id != kModuleId) return;
+  std::lock_guard<std::mutex> lock(g_m);
+  g_enabled = on;
+  if (on) { g_sessionSec = 0; g_nextTalk = 0; speak(5); }
+  else { g_panel = false; render(); saveState(); }
+}
+void onConfigChanged(std::string_view id, std::string_view key, std::string_view value) {
+  if (id != kModuleId) return;
+  std::lock_guard<std::mutex> lock(g_m);
+  const std::string v(value);
+  if (key == "scale") g_scale = std::clamp(std::atoi(v.c_str()), 0, 2);
+  else if (key == "talk") g_talk = v == "true";
+  else if (key == "bar") g_bar = v == "true";
+  else if (key == "openPanel") g_panel = true;
+  else if (key == "resetPos") { g_posX = 0.12f; g_posY = 0.62f; }
+  saveState();
+}
+
+const char *kIconSvg =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'>"
+    "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#fbbf24'/><stop offset='1' stop-color='#f472b6'/></linearGradient></defs>"
+    "<rect width='128' height='128' rx='28' fill='url(#g)'/>"
+    "<circle cx='64' cy='70' r='34' fill='#fff7e8'/>"
+    "<polygon points='36,50 44,18 62,40' fill='#fff7e8'/><polygon points='92,50 84,18 66,40' fill='#fff7e8'/>"
+    "<polygon points='41,42 45,28 54,38' fill='#ffb3c6'/><polygon points='87,42 83,28 74,38' fill='#ffb3c6'/>"
+    "<circle cx='52' cy='68' r='6' fill='#2a2233'/><circle cx='76' cy='68' r='6' fill='#2a2233'/>"
+    "<circle cx='54' cy='66' r='2' fill='#fff'/><circle cx='78' cy='66' r='2' fill='#fff'/>"
+    "<circle cx='44' cy='80' r='5' fill='#ff9fb5' opacity='.7'/><circle cx='84' cy='80' r='5' fill='#ff9fb5' opacity='.7'/>"
+    "<path d='M58 82 q6 6 12 0' stroke='#2a2233' stroke-width='3' fill='none' stroke-linecap='round'/>"
+    "<polygon points='106,16 109,25 118,26 111,32 114,41 106,36 98,41 101,32 94,26 103,25' fill='#fff'/></svg>";
+
+} // namespace
+
+class BuddyMod {
+public:
+  bool load(pl::mod::ModContext &context) {
+    g_shutting = false;
+    try { std::filesystem::create_directories(context.dataDir()); } catch (...) {}
+    g_dir = context.dataDir().string();
+    {
+      std::lock_guard<std::mutex> lock(g_m);
+      buildRoster();
+      loadCustom(g_dir);
+      loadState();
+      if (findSpecies(g_active) < 0 || g_roster[static_cast<size_t>(findSpecies(g_active))].name != g_active) g_active = g_roster[0].name;
+      if (todayId() != g_day) makeTasks(todayId());
+    }
+    using pl::modmenu::ConfigType;
+    const bool ok =
+        pl::modmenu::ModuleBuilder(kModuleId, "Buddy Pack")
+            .description("A cute companion on your screen. Level it up with daily tasks and evolve it. Tap the Buddy icon to choose one.")
+            .defaultEnabled(false)
+            .hideInHudEditor(true)
+            .onToggle(onToggle)
+            .config("openPanel", "Open Buddy menu (choose, tasks)", ConfigType::Button, "true")
+            .config("scale", "Buddy size", ConfigType::Radio, std::to_string(g_scale), "Small,Medium,Large")
+            .config("talk", "Buddy talks (speech bubbles)", ConfigType::Toggle, g_talk ? "true" : "false")
+            .config("bar", "Show name and XP bar", ConfigType::Toggle, g_bar ? "true" : "false")
+            .config("resetPos", "Reset buddy position", ConfigType::Button, "true")
+            .onConfigChanged(onConfigChanged)
+            .registerModule();
+    (void)pl::modmenu::ButtonBuilder(kButtonId, "Buddy Pack")
+        .moduleId(kModuleId)
+        .label("Buddy")
+        .behavior(pl::modmenu::ButtonBehavior::Click)
+        .svgIcon(kIconSvg, true)
+        .onEvent([](std::string_view, pl::modmenu::ButtonEvent ev, float) {
+          if (ev == pl::modmenu::ButtonEvent::Click) { std::lock_guard<std::mutex> lock(g_m); g_panel = !g_panel; }
+        })
+        .registerButton();
+    pl::input::registerTouchCallback(onTouch);
+    g_ticker = std::thread(ticker);
+    return ok;
+  }
+  bool enable(pl::mod::ModContext &) { return true; }
+  bool disable(pl::mod::ModContext &) {
+    std::lock_guard<std::mutex> lock(g_m);
+    g_enabled = false;
+    g_panel = false;
+    return true;
+  }
+  bool unload(pl::mod::ModContext &) {
+    g_shutting = true;
+    g_enabled = false;
+    pl::modmenu::unregisterButton(kButtonId);
+    if (g_ticker.joinable()) g_ticker.join();
+    pl::modmenu::submitDrawCommands(kModuleId, {});
+    pl::modmenu::unregisterModule(kModuleId);
+    return true;
+  }
+};
+
+namespace {
+BuddyMod g_mod;
+}
+PL_REGISTER_MOD(BuddyMod, g_mod)
