@@ -65,3 +65,18 @@ jobs:
         with:
           name: friends-chat-levipack
           path: dist/friends-chat.levipack
+
+      - name: Package Buddy Pack
+        run: |
+          mkdir -p dist/buddy
+          cp build/out/liblevi_buddy.so dist/buddy/
+          cp manifest_buddy.json dist/buddy/manifest.json
+          cd dist/buddy
+          zip -r ../buddy.levipack manifest.json liblevi_buddy.so
+          cd ..
+          unzip -l buddy.levipack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buddy-levipack
+          path: dist/buddy.levipack
