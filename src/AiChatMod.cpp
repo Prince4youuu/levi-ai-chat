@@ -2359,6 +2359,22 @@ CompactLayout compactLayout(const Settings &s, float W, float H) {
     const float cw = std::min(230.0f, (L.bar.w - 16) / 3.0f);
     for (int i = 0; i < 3; ++i) L.chip[i] = {L.bar.x + static_cast<float>(i) * (cw + 8), L.bar.y + L.bar.h + 8, cw, 36};
   }
+  // Only "Chat" stays on the screen. History / Games / Look / Mic / Music live inside the chat bar.
+  const Rect off = {-1000.0f, -1000.0f, 0.0f, 0.0f};
+  if (g_barOpen.load()) {
+    const float ty = L.chip[0].y + 44.0f;
+    float x = L.bar.x;
+    L.pillHist = {x, ty, 90, 34}; x += 98;
+    L.pillGame = {x, ty, 80, 34}; x += 88;
+    L.pillLook = {x, ty, 170, 34}; x += 178;
+    L.pillMic = {x, ty, 80, 34};
+    const float bwid[6] = {50, 50, 62, 50, 48, 48};
+    float mxp = L.bar.x;
+    for (int i = 0; i < 6; ++i) { L.pillMus[i] = {mxp, ty + 42.0f, bwid[i], 30}; mxp += bwid[i] + 4; }
+  } else {
+    L.pillHist = L.pillGame = L.pillLook = L.pillMic = off;
+    for (int i = 0; i < 6; ++i) L.pillMus[i] = off;
+  }
   return L;
 }
 
@@ -3080,13 +3096,15 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
   if (s.companion) {
     drawFriend(v, s, fx, fy, fk, t, emo, t < g_talkUntil.load());
     drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
+    if (g_barOpen.load()) {
     drawButton(v, L.pillHist, th.border, 0xFFFFFFFFu, "History", 15);
     drawButton(v, L.pillGame, th.accent, 0xFFFFFFFFu, "Games", 15);
     drawButton(v, L.pillLook, g_lookKeep.load() ? 0xFF3DBE7Au : th.border, 0xFFFFFFFFu,
                g_looking.load() ? "Looking..." : (g_lookKeep.load() ? "Screen ON (tap=off)" : "Look at screen"), 14);
     drawButton(v, L.pillMic, g_listening.load() ? 0xFFE5484Du : th.accent, 0xFFFFFFFFu,
                g_listening.load() ? "Stop" : "Mic", 15);
-    if (s.musicHud) {
+    }
+    if (s.musicHud && g_barOpen.load()) {
       const bool pl = g_musicPlaying.load();
       drawButton(v, L.pillMus[0], th.accent, 0xFFFFFFFFu, g_searchBusy.load() ? "..." : "Find", 13);
       drawButton(v, L.pillMus[1], th.border, 0xFFFFFFFFu, "Prev", 13);
