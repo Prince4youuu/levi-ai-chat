@@ -206,7 +206,7 @@ bool g_talk = true, g_bar = true;
 int g_tasksDone = 0, g_totalPlayMin = 0;
 long g_day = 0;
 struct Task { int kind = 0, target = 1, reward = 10, progress = 0; bool claimed = false; int var = 0; };
-int g_server = 0, g_anchor = 0;
+int g_server = 0, g_anchor = 0, g_view = 1;
 JavaVM *g_vm = nullptr;
 int g_volume = 70;
 bool g_voiceOn = true;
@@ -251,7 +251,7 @@ void saveState() {
   if (g_dir.empty()) return;
   std::ofstream f(g_dir + "/state.txt", std::ios::trunc);
   f << "active=" << g_active << "\nposx=" << g_posX << "\nposy=" << g_posY << "\nscale=" << g_scale << "\ntalk=" << g_talk
-    << "\nserver=" << g_server << "\nanchor=" << g_anchor << "\nvoiceOn=" << g_voiceOn << "\nvolume=" << g_volume << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
+    << "\nserver=" << g_server << "\nanchor=" << g_anchor << "\nview=" << g_view << "\nvoiceOn=" << g_voiceOn << "\nvolume=" << g_volume << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
     << "\nfeeds=" << g_feedsToday << "\ndaySec=" << static_cast<long>(g_dayPlaySec) << "\n";
   for (int i = 0; i < 4; ++i) f << "t" << i << "=" << g_tasks[i].kind << "," << g_tasks[i].target << "," << g_tasks[i].reward << "," << g_tasks[i].progress << "," << g_tasks[i].claimed << "," << g_tasks[i].var << "\n";
   for (const auto &kv : g_xp) f << "xp." << kv.first << "=" << kv.second << "\n";
@@ -272,6 +272,7 @@ void loadState() {
     else if (k == "server") g_server = std::clamp(std::atoi(v.c_str()), 0, 6);
     else if (k == "voiceOn") g_voiceOn = v == "1";
     else if (k == "volume") g_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
+    else if (k == "view") g_view = std::clamp(std::atoi(v.c_str()), 0, 1);
     else if (k == "anchor") g_anchor = std::clamp(std::atoi(v.c_str()), 0, 2);
     else if (k == "tasksDone") g_tasksDone = std::atoi(v.c_str());
     else if (k == "totalPlay") g_totalPlayMin = std::atoi(v.c_str());
@@ -776,6 +777,116 @@ void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int s
   if (emo == 2) dText(v, cx + 0.30f * s, cy - 0.45f * s, 0.18f * s, 0xFFCCE0FFu, "z", 0.0f);
 }
 
+
+// ------------------------------------------------------------------ side view: a real walk cycle (legs, arms, tail, wings)
+void drawSide(CmdList &v, float cx, float cy, float s, const Species &sp, int stage, double t, int emo, float walk, int face, float hop) {
+  s *= 1.0f + 0.08f * static_cast<float>(stage);
+  const float fl = face < 0 ? -1.0f : 1.0f;
+  const float ph = static_cast<float>(t) * 10.0f;
+  const float bob = walk > 0.0f ? std::fabs(std::sin(ph)) * 0.035f : static_cast<float>(std::sin(t * 2.2)) * 0.012f;
+  cy += (-bob - hop) * s;
+  auto R = [&](float x0, float y0, float x1, float y1, float rad, uint32_t col) {
+    const float a = fl > 0 ? x0 : -x1, b = fl > 0 ? x1 : -x0;
+    dRect(v, cx + a * s, cy + y0 * s, (b - a) * s, (y1 - y0) * s, rad * s, col);
+  };
+  auto C = [&](float x, float y, float r, uint32_t col) { dCircle(v, cx + x * fl * s, cy + y * s, r * s, col); };
+  auto T = [&](float x1, float y1, float x2, float y2, float x3, float y3, uint32_t col) {
+    dTri(v, cx + x1 * fl * s, cy + y1 * s, cx + x2 * fl * s, cy + y2 * s, cx + x3 * fl * s, cy + y3 * s, col);
+  };
+  auto limb = [&](float hx, float hy, float fx, float fy, float w, uint32_t col) {
+    T(hx - w, hy, hx + w, hy, fx + w * 0.8f, fy, col);
+    T(hx - w, hy, fx + w * 0.8f, fy, fx - w * 0.8f, fy, col);
+    C(fx, fy, w * 1.05f, shade(col, 0.85f));
+  };
+  const uint32_t body = sp.c1, belly = sp.c2, acc = sp.c3, dark = 0xFF2A2233u, skin = 0xFFFFE0C8u;
+  const bool biped = sp.cat == 2 || sp.cat == 3;
+  const bool chibi = sp.cat == 3, hero = sp.cat == 2;
+  const float sw = std::sin(ph) * walk, sw2 = std::sin(ph + 3.14159f) * walk;
+  const float wag = static_cast<float>(std::sin(t * 5.0)) * (0.04f + 0.06f * walk);
+  R(-0.34f, 0.44f, 0.34f, 0.50f, 0.03f, 0x30000000u);
+  if (stage >= 2) for (int i = 0; i < 3; ++i) C(0, 0.05f, 0.55f - 0.05f * static_cast<float>(i), alphaOf(acc, 22 + 10 * i));
+  const bool wings = sp.shape == 10 || sp.shape == 18 || (sp.cat == 1 && stage >= 1 && sp.shape != 7 && sp.shape != 8) || stage >= 2;
+  const float flap = std::sin(static_cast<float>(t) * (walk > 0 ? 9.0f : 3.0f)) * 0.12f;
+  if (biped) {
+    const float hy = -0.22f;
+    if (hero) T(-0.08f, 0.02f, -0.45f - sw * 0.05f, 0.10f + flap * 0.4f, -0.12f, 0.36f, acc); // cape
+    if (wings) { T(-0.06f, 0.05f, -0.34f, -0.25f + flap, -0.02f, 0.20f, alphaOf(0xFFFFFFu, 210)); }
+    if (chibi) { C(-0.12f, hy, 0.27f, acc); C(-0.26f, hy + 0.12f + wag, 0.09f, acc); C(-0.28f, hy + 0.25f + wag, 0.07f, acc); }
+    limb(-0.04f, 0.28f, -0.05f + sw * 0.12f, 0.44f - std::max(0.0f, sw) * 0.07f, 0.05f, shade(body, 0.8f));
+    limb(0.06f, 0.28f, 0.07f + sw2 * 0.12f, 0.44f - std::max(0.0f, sw2) * 0.07f, 0.05f, shade(body, 0.8f));
+    R(-0.11f, 0.00f, 0.12f, 0.32f, 0.09f, body);
+    if (chibi) R(-0.03f, 0.01f, 0.12f, 0.10f, 0.03f, 0xFFFFFFFFu);
+    if (hero) { C(0.05f, 0.14f, 0.045f, acc); }
+    limb(0.01f, 0.08f, 0.04f + sw2 * 0.14f, 0.26f, 0.04f, skin);
+    C(0.02f, hy, 0.26f, skin);
+    if (hero) { R(-0.16f, hy - 0.10f, 0.28f, hy - 0.02f, 0.05f, acc); }
+    if (chibi) { T(-0.22f, hy - 0.10f, 0.20f, hy - 0.12f, 0.04f, hy - 0.40f, acc); T(0.0f, hy - 0.12f, 0.26f, hy - 0.02f, 0.16f, hy - 0.26f, acc); }
+    const float ex = 0.11f, ey = hy + 0.02f;
+    if (emo == 2) R(ex - 0.05f, ey, ex + 0.05f, ey + 0.016f, 0.01f, dark);
+    else if (nowS() < g_blinkAt) R(ex - 0.05f, ey, ex + 0.05f, ey + 0.016f, 0.01f, dark);
+    else { C(ex, ey, 0.07f, dark); C(ex + 0.02f, ey - 0.025f, 0.03f, 0xFFFFFFFFu); C(ex - 0.015f, ey + 0.03f, 0.012f, 0xCCFFFFFFu); }
+    C(0.14f, hy + 0.10f, 0.04f, 0x77FF7F9Fu);
+    R(0.17f, hy + 0.12f, 0.22f, hy + 0.135f, 0.01f, dark);
+    if (stage >= 2) { R(-0.10f, hy - 0.30f, 0.14f, hy - 0.24f, 0.01f, 0xFFFFD43Bu); T(-0.10f, hy - 0.30f, -0.04f, hy - 0.30f, -0.07f, hy - 0.40f, 0xFFFFD43Bu); T(0.0f, hy - 0.30f, 0.06f, hy - 0.30f, 0.03f, hy - 0.42f, 0xFFFFD43Bu); T(0.08f, hy - 0.30f, 0.14f, hy - 0.30f, 0.11f, hy - 0.40f, 0xFFFFD43Bu); }
+  } else {
+    const float by0 = -0.02f, by1 = 0.26f;
+    // tail
+    const bool dragon = sp.shape == 18 || sp.shape == 10;
+    const bool uni = sp.shape == 16 || sp.shape == 17;
+    const uint32_t rb[4] = {0xFFFF8AD8u, 0xFFFFD66Bu, 0xFF8EF0B8u, 0xFF7CC8FFu};
+    for (int i = 0; i < 4; ++i) {
+      const float k = static_cast<float>(i);
+      const uint32_t col = uni ? (sp.shape == 17 ? rb[i] : acc) : (dragon && i == 3 ? acc : shade(body, 0.92f));
+      C(-0.30f - 0.06f * k, 0.10f + 0.03f * k + wag * (0.5f + k * 0.4f), (dragon ? 0.065f - 0.012f * k : 0.07f - 0.005f * k), col);
+    }
+    if (wings) { // flapping wing above the back
+      const uint32_t wc = dragon ? shade(body, 0.75f) : alphaOf(0xFFFFFFu, 215);
+      T(-0.10f, -0.02f, -0.32f, -0.30f + flap * 2.0f, 0.06f, -0.34f + flap * 2.0f, wc);
+      T(-0.10f, -0.02f, 0.06f, -0.34f + flap * 2.0f, 0.10f, 0.02f, shade(wc, 0.92f));
+    }
+    // far legs (darker), body, near legs
+    limb(-0.20f, 0.22f, -0.20f + sw2 * 0.10f, 0.44f - std::max(0.0f, sw2) * 0.07f, 0.045f, shade(body, 0.7f));
+    limb(0.14f, 0.22f, 0.14f + sw * 0.10f, 0.44f - std::max(0.0f, sw) * 0.07f, 0.045f, shade(body, 0.7f));
+    R(-0.31f, by0, 0.24f, by1, 0.13f, body);
+    R(-0.20f, 0.12f, 0.16f, by1 - 0.01f, 0.09f, belly);
+    if (dragon) for (int i = 0; i < 4; ++i) T(-0.24f + 0.14f * static_cast<float>(i), by0 + 0.01f, -0.16f + 0.14f * static_cast<float>(i), by0 + 0.01f, -0.20f + 0.14f * static_cast<float>(i), by0 - 0.07f, acc);
+    limb(-0.17f, 0.22f, -0.17f + sw * 0.10f, 0.44f - std::max(0.0f, sw) * 0.07f, 0.048f, shade(body, 0.92f));
+    limb(0.18f, 0.22f, 0.18f + sw2 * 0.10f, 0.44f - std::max(0.0f, sw2) * 0.07f, 0.048f, shade(body, 0.92f));
+    // neck + head
+    const float hx = 0.27f, hy = -0.10f + (walk > 0 ? static_cast<float>(std::sin(ph * 2)) * 0.01f : 0.0f);
+    R(0.10f, -0.08f, 0.26f, 0.14f, 0.06f, body);
+    // ears / horns behind head
+    switch (sp.shape) {
+      case 0: T(hx - 0.14f, hy - 0.12f, hx - 0.04f, hy - 0.40f, hx + 0.04f, hy - 0.16f, body); T(hx + 0.02f, hy - 0.16f, hx + 0.12f, hy - 0.38f, hx + 0.17f, hy - 0.10f, body); break;
+      case 1: R(hx - 0.20f, hy - 0.16f, hx - 0.08f, hy + 0.10f + wag * 0.5f, 0.05f, acc); break;
+      case 2: T(hx - 0.14f, hy - 0.12f, hx - 0.06f, hy - 0.42f, hx + 0.04f, hy - 0.16f, body); T(hx + 0.04f, hy - 0.16f, hx + 0.14f, hy - 0.40f, hx + 0.18f, hy - 0.08f, body); break;
+      case 3: R(hx - 0.14f, hy - 0.52f, hx - 0.05f, hy - 0.10f, 0.05f, body); R(hx + 0.02f, hy - 0.50f, hx + 0.11f, hy - 0.10f, 0.05f, body); break;
+      case 4: C(hx - 0.10f, hy - 0.17f, 0.07f, acc); C(hx + 0.10f, hy - 0.17f, 0.07f, acc); break;
+      case 16: case 17: T(hx - 0.12f, hy - 0.14f, hx - 0.06f, hy - 0.36f, hx, hy - 0.16f, body); for (int i = 0; i < 4; ++i) C(hx - 0.17f - 0.02f * static_cast<float>(i % 2), hy - 0.05f + 0.07f * static_cast<float>(i), 0.055f, uni && sp.shape == 17 ? rb[i] : acc); break;
+      case 18: case 10: T(hx - 0.12f, hy - 0.14f, hx - 0.22f, hy - 0.40f, hx - 0.02f, hy - 0.18f, acc); T(hx + 0.04f, hy - 0.16f, hx + 0.06f, hy - 0.42f, hx + 0.14f, hy - 0.12f, acc); break;
+      default: T(hx - 0.10f, hy - 0.16f, hx - 0.04f, hy - 0.36f, hx + 0.04f, hy - 0.18f, acc); break;
+    }
+    C(hx, hy, 0.20f, body);
+    C(hx + 0.15f, hy + 0.05f, 0.09f, (sp.shape == 18 || sp.shape == 10) ? shade(body, 1.1f) : belly); // muzzle
+    if (sp.shape == 16 || sp.shape == 17) T(hx + 0.00f, hy - 0.18f, hx + 0.06f, hy - 0.18f, hx + 0.10f, hy - 0.46f, 0xFFFFD43Bu);
+    if (sp.shape == 5) T(hx + 0.18f, hy + 0.02f, hx + 0.18f, hy + 0.10f, hx + 0.30f, hy + 0.06f, acc);
+    C(hx + 0.20f, hy + 0.03f, 0.018f, dark);
+    const float ex = hx + 0.07f, ey = hy - 0.03f;
+    if (emo == 2 || nowS() < g_blinkAt) R(ex - 0.05f, ey, ex + 0.05f, ey + 0.016f, 0.01f, dark);
+    else { C(ex, ey, 0.065f, dark); C(ex + 0.02f, ey - 0.025f, 0.028f, 0xFFFFFFFFu); C(ex - 0.015f, ey + 0.028f, 0.011f, 0xCCFFFFFFu); }
+    C(hx - 0.02f, hy + 0.08f, 0.045f, 0x77FF7F9Fu);
+    if (stage >= 1) R(0.08f, 0.10f, 0.20f, 0.15f, 0.02f, acc == body ? 0xFFE63946u : acc);
+    if (stage >= 2 && !uni) { R(hx - 0.12f, hy - 0.26f, hx + 0.10f, hy - 0.20f, 0.01f, 0xFFFFD43Bu); T(hx - 0.12f, hy - 0.26f, hx - 0.06f, hy - 0.26f, hx - 0.09f, hy - 0.36f, 0xFFFFD43Bu); T(hx - 0.02f, hy - 0.26f, hx + 0.04f, hy - 0.26f, hx + 0.01f, hy - 0.38f, 0xFFFFD43Bu); T(hx + 0.06f, hy - 0.26f, hx + 0.10f, hy - 0.26f, hx + 0.08f, hy - 0.36f, 0xFFFFD43Bu); }
+  }
+  if (emo == 1) for (int i = 0; i < 3; ++i) {
+    const float p2 = static_cast<float>(std::fmod(t * 1.3 + i * 0.33, 1.0));
+    const float hx2 = (static_cast<float>(i) - 1.0f) * 0.2f, hy2 = -0.55f - p2 * 0.3f;
+    const int al = static_cast<int>(230 * (1.0f - p2));
+    C(hx2 - 0.025f, hy2, 0.03f, alphaOf(0xFF5C8Au, al)); C(hx2 + 0.025f, hy2, 0.03f, alphaOf(0xFF5C8Au, al)); T(hx2 - 0.054f, hy2 + 0.01f, hx2 + 0.054f, hy2 + 0.01f, hx2, hy2 + 0.07f, alphaOf(0xFF5C8Au, al));
+  }
+  if (emo == 2) dText(v, cx + 0.32f * s, cy - 0.40f * s, 0.18f * s, 0xFFCCE0FFu, "z", 0.0f);
+}
+
 void drawStar(CmdList &v, float x, float y, float r, double t) {
   const float pulse = 1.0f + 0.12f * static_cast<float>(std::sin(t * 6));
   dCircle(v, x, y, r * 1.5f * pulse, 0x33FFE066u);
@@ -855,7 +966,8 @@ void render() {
     const float bx = g_curX * W, by = g_curY * H;
     const bool sleepy = !g_moving && !g_dragging && t - g_lastAction > 75.0 && t > g_hopUntil;
     const float hop = t < g_hopUntil ? 0.12f * static_cast<float>(std::fabs(std::sin((g_hopUntil - t) * 9))) : 0.0f;
-    drawBuddy(v, bx, by, s, sp, stage, t, t < g_hopUntil ? 1 : (sleepy ? 2 : 0), hop, g_moving ? 1.0f : 0.0f, g_face);
+    if (g_view == 1 && sp.pic.empty()) drawSide(v, bx, by, s, sp, stage, t, t < g_hopUntil ? 1 : (sleepy ? 2 : 0), g_moving ? 1.0f : 0.0f, g_face, hop);
+    else drawBuddy(v, bx, by, s, sp, stage, t, t < g_hopUntil ? 1 : (sleepy ? 2 : 0), hop, g_moving ? 1.0f : 0.0f, g_face);
     if (g_bar && !g_panel) {
       const float bw = s * 0.9f;
       dRect(v, bx - bw / 2, by + s * 0.55f, bw, 8, 4, 0x88000000u);
@@ -1134,6 +1246,7 @@ void onConfigChanged(std::string_view id, std::string_view key, std::string_view
   }
   else if (key == "voiceOn") g_voiceOn = v == "true";
   else if (key == "volume") g_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
+  else if (key == "view") g_view = std::clamp(std::atoi(v.c_str()), 0, 1);
   else if (key == "talk") g_talk = v == "true";
   else if (key == "bar") g_bar = v == "true";
   else if (key == "openPanel") g_panel = true;
@@ -1186,6 +1299,7 @@ public:
             .config("anchor", "Where the buddy stays", ConfigType::Radio, std::to_string(g_anchor), "Free (drag me),Next to me (3rd person view),Bottom-left corner")
             .config("voiceOn", "Buddy voice / sounds", ConfigType::Toggle, g_voiceOn ? "true" : "false")
             .config("volume", "Buddy volume", ConfigType::SliderInt, std::to_string(g_volume), "0", "100")
+            .config("view", "Buddy look", ConfigType::Radio, std::to_string(g_view), "Front (cute),Side (walking)")
             .config("talk", "Buddy talks (speech bubbles)", ConfigType::Toggle, g_talk ? "true" : "false")
             .config("bar", "Show name and XP bar", ConfigType::Toggle, g_bar ? "true" : "false")
             .config("resetPos", "Reset buddy position", ConfigType::Button, "true")
