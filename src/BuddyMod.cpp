@@ -22,6 +22,14 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_HDR
+#include <stb_image.h>
+
 #include <pl/Mod.hpp>
 #include <pl/Input.hpp>
 #include <pl/ModMenu.hpp>
@@ -44,8 +52,10 @@ struct Species {
   uint32_t c1 = 0xFFFFFFFF, c2 = 0xFFFFFFFF, c3 = 0xFFFFFFFF;
   int shape = 0;
   std::string evo[3];
+  std::string pic, picM; // your own picture (id of the normal and the mirrored image)
+  int pw = 0, ph = 0;
 };
-const char *kCatName[5] = {"Animals", "Creatures", "Heroes", "Chibi", "Mythic"};
+const char *kCatName[6] = {"Animals", "Creatures", "Heroes", "Chibi", "Mythic", "Mine"};
 const char *kSoundByShape[20] = {"Meow!", "Woof!", "Yip!", "*hop hop*", "*munch*", "Honk!", "*crackle*", "Blub!",
                                  "*rustle*", "Zap!", "Rawr!", "Boo~", "Hyah!", "Nya~", "Hmph.", "Fufu~", "Neigh~", "Neigh!", "Rawr!", "Roar!"};
 
@@ -131,9 +141,49 @@ void loadCustom(const std::string &dir) {
     }
     if (p.size() < 7 || p[0].empty()) continue;
     auto hx = [](const std::string &s) { std::string t = s; if (!t.empty() && t[0] == '#') t.erase(0, 1); return static_cast<uint32_t>(std::strtoul(t.c_str(), nullptr, 16) & 0xFFFFFF); };
-    Species s = mk(p[0].substr(0, 14).c_str(), std::clamp(std::atoi(p[1].c_str()), 0, 4), std::clamp(std::atoi(p[2].c_str()), 0, 1),
+    Species s = mk(p[0].substr(0, 14).c_str(), std::clamp(std::atoi(p[1].c_str()), 0, 5), std::clamp(std::atoi(p[2].c_str()), 0, 1),
                    hx(p[3]), hx(p[4]), hx(p[5]), std::clamp(std::atoi(p[6].c_str()), 0, 19), "Baby", p[0].substr(0, 14).c_str(), "Legend");
     g_roster.push_back(s);
+  }
+}
+
+// Your own pictures: put .png / .jpg files into the "pics" folder next to buddies.txt. Each one becomes a buddy in the "Mine" tab.
+void loadPics(const std::string &dir) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path pd = fs::path(dir) / "pics";
+  fs::create_directories(pd, ec);
+  int n = 0;
+  for (const auto &e : fs::directory_iterator(pd, ec)) {
+    if (n >= 24) break;
+    std::string ext = e.path().extension().string();
+    for (char &c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext != ".png" && ext != ".jpg" && ext != ".jpeg") continue;
+    std::ifstream f(e.path(), std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (data.empty() || data.size() > 12u * 1024u * 1024u) continue;
+    int w = 0, h = 0, comp = 0;
+    unsigned char *raw = stbi_load_from_memory(reinterpret_cast<const unsigned char *>(data.data()), static_cast<int>(data.size()), &w, &h, &comp, 4);
+    if (!raw || w < 4 || h < 4) { if (raw) stbi_image_free(raw); continue; }
+    const int m = std::max(w, h), tw = std::max(4, w * std::min(m, 256) / m), th = std::max(4, h * std::min(m, 256) / m);
+    std::vector<unsigned char> px(static_cast<size_t>(tw) * static_cast<size_t>(th) * 4), mx(px.size());
+    for (int y = 0; y < th; ++y)
+      for (int x = 0; x < tw; ++x) {
+        const unsigned char *src = raw + (static_cast<size_t>(y * h / th) * static_cast<size_t>(w) + static_cast<size_t>(x * w / tw)) * 4;
+        for (size_t k = 0; k < 4; ++k) {
+          px[(static_cast<size_t>(y) * static_cast<size_t>(tw) + static_cast<size_t>(x)) * 4 + k] = src[k];
+          mx[(static_cast<size_t>(y) * static_cast<size_t>(tw) + static_cast<size_t>(tw - 1 - x)) * 4 + k] = src[k];
+        }
+      }
+    stbi_image_free(raw);
+    Species sp;
+    sp.name = e.path().stem().string().substr(0, 14);
+    sp.cat = 5; sp.rarity = 0; sp.shape = 13;
+    sp.c1 = sp.c2 = sp.c3 = 0xFFFFFFFFu;
+    sp.evo[0] = "Baby"; sp.evo[1] = sp.name; sp.evo[2] = "Legend";
+    sp.pic = "buddy.pic." + std::to_string(n); sp.picM = sp.pic + ".m";
+    sp.pw = tw; sp.ph = th;
+    if (pl::modmenu::registerImage(sp.pic, px, tw, th) && pl::modmenu::registerImage(sp.picM, mx, tw, th)) { g_roster.push_back(sp); ++n; }
   }
 }
 
@@ -157,6 +207,10 @@ int g_tasksDone = 0, g_totalPlayMin = 0;
 long g_day = 0;
 struct Task { int kind = 0, target = 1, reward = 10, progress = 0; bool claimed = false; int var = 0; };
 int g_server = 0, g_anchor = 0;
+JavaVM *g_vm = nullptr;
+int g_volume = 70;
+bool g_voiceOn = true;
+std::atomic<bool> g_voiceBusy{false};
 const char *kServerName[7] = {"Single-player", "Hive", "CubeCraft", "Lifeboat", "NetherGames", "Galaxite", "Other server"};
 const char *kModes[7][5] = {
     {"a small house", "a cave", "diamonds", "an animal farm", "a new biome"},
@@ -197,7 +251,7 @@ void saveState() {
   if (g_dir.empty()) return;
   std::ofstream f(g_dir + "/state.txt", std::ios::trunc);
   f << "active=" << g_active << "\nposx=" << g_posX << "\nposy=" << g_posY << "\nscale=" << g_scale << "\ntalk=" << g_talk
-    << "\nserver=" << g_server << "\nanchor=" << g_anchor << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
+    << "\nserver=" << g_server << "\nanchor=" << g_anchor << "\nvoiceOn=" << g_voiceOn << "\nvolume=" << g_volume << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
     << "\nfeeds=" << g_feedsToday << "\ndaySec=" << static_cast<long>(g_dayPlaySec) << "\n";
   for (int i = 0; i < 4; ++i) f << "t" << i << "=" << g_tasks[i].kind << "," << g_tasks[i].target << "," << g_tasks[i].reward << "," << g_tasks[i].progress << "," << g_tasks[i].claimed << "," << g_tasks[i].var << "\n";
   for (const auto &kv : g_xp) f << "xp." << kv.first << "=" << kv.second << "\n";
@@ -216,6 +270,8 @@ void loadState() {
     else if (k == "talk") g_talk = v == "1";
     else if (k == "bar") g_bar = v == "1";
     else if (k == "server") g_server = std::clamp(std::atoi(v.c_str()), 0, 6);
+    else if (k == "voiceOn") g_voiceOn = v == "1";
+    else if (k == "volume") g_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
     else if (k == "anchor") g_anchor = std::clamp(std::atoi(v.c_str()), 0, 2);
     else if (k == "tasksDone") g_tasksDone = std::atoi(v.c_str());
     else if (k == "totalPlay") g_totalPlayMin = std::atoi(v.c_str());
@@ -266,10 +322,153 @@ void makeTasks(long day) {
   else g_tasks[3] = {5, 3, 40, 0, false, 0};
 }
 
+
+// ------------------------------------------------------------------ voices (synthesised blips, no audio files)
+
+struct VoiceStyle { float f0; float glide; float vib; float noise; float len; int harm; };
+VoiceStyle styleFor(const Species &sp) {
+  switch (sp.shape) {
+    case 0: return {560, 0.35f, 5, 0.0f, 0.34f, 3};   // meow
+    case 1: return {230, -0.5f, 0, 0.25f, 0.16f, 4};  // woof
+    case 2: return {760, 0.4f, 4, 0.0f, 0.18f, 3};    // yip
+    case 3: return {980, 0.25f, 8, 0.0f, 0.12f, 2};   // squeak
+    case 4: return {380, -0.2f, 3, 0.1f, 0.26f, 3};
+    case 5: return {640, -0.15f, 6, 0.1f, 0.22f, 4};  // honk
+    case 6: return {420, -0.3f, 9, 0.35f, 0.28f, 5};  // crackle
+    case 7: return {700, 0.5f, 12, 0.0f, 0.20f, 2};   // blub
+    case 8: return {520, 0.2f, 7, 0.1f, 0.18f, 3};
+    case 9: return {880, 0.6f, 20, 0.2f, 0.14f, 4};   // zap
+    case 10: return {300, -0.4f, 5, 0.2f, 0.4f, 5};
+    case 11: return {460, 0.3f, 14, 0.0f, 0.36f, 2};  // ghost
+    case 12: return {170, -0.2f, 2, 0.12f, 0.24f, 5}; // hero (lower)
+    case 13: return {820, 0.3f, 5, 0.0f, 0.22f, 3};   // chibi girl
+    case 14: return {300, -0.1f, 3, 0.05f, 0.22f, 4}; // chibi boy-ish
+    case 15: return {740, 0.25f, 6, 0.0f, 0.24f, 3};
+    case 16: case 17: return {640, 0.7f, 10, 0.05f, 0.5f, 4}; // whinny
+    case 18: case 19: return {140, -0.3f, 4, 0.35f, 0.42f, 6}; // dragon growl
+    default: return {600, 0.2f, 5, 0.0f, 0.2f, 3};
+  }
+}
+// appends one blip to pcm
+void blip(std::vector<int16_t> &pcm, float f0, float glide, float vib, float noise, float len, int harm, float amp, uint32_t &rs) {
+  const int sr = 22050;
+  const int n = static_cast<int>(len * sr);
+  double ph = 0;
+  for (int i = 0; i < n; ++i) {
+    const float x = static_cast<float>(i) / static_cast<float>(n);
+    const float f = f0 * (1.0f + glide * (x < 0.5f ? x * 2 : 2 - x * 2) * 0.5f) * (1.0f + 0.03f * std::sin(6.2831853f * vib * x * len));
+    ph += 6.2831853 * static_cast<double>(f) / sr;
+    float v = 0;
+    for (int h = 1; h <= harm; ++h) v += std::sin(static_cast<float>(ph) * static_cast<float>(h)) / static_cast<float>(h * h);
+    rs = rs * 1664525u + 1013904223u;
+    v += noise * (static_cast<float>(rs >> 16) / 32768.0f - 1.0f);
+    const float env = std::min(1.0f, x * 14.0f) * std::pow(1.0f - x, 1.4f);
+    pcm.push_back(static_cast<int16_t>(std::clamp(v * env * amp * 14000.0f, -30000.0f, 30000.0f)));
+  }
+}
+void writeWav(const std::string &path, const std::vector<int16_t> &pcm) {
+  std::ofstream f(path, std::ios::binary | std::ios::trunc);
+  const uint32_t sr = 22050, dataLen = static_cast<uint32_t>(pcm.size() * 2), riff = 36 + dataLen, br = sr * 2;
+  const uint16_t fmt = 1, ch = 1, ba = 2, bits = 16;
+  const uint32_t sixteen = 16;
+  f.write("RIFF", 4); f.write(reinterpret_cast<const char *>(&riff), 4); f.write("WAVEfmt ", 8);
+  f.write(reinterpret_cast<const char *>(&sixteen), 4); f.write(reinterpret_cast<const char *>(&fmt), 2); f.write(reinterpret_cast<const char *>(&ch), 2);
+  f.write(reinterpret_cast<const char *>(&sr), 4); f.write(reinterpret_cast<const char *>(&br), 4);
+  f.write(reinterpret_cast<const char *>(&ba), 2); f.write(reinterpret_cast<const char *>(&bits), 2);
+  f.write("data", 4); f.write(reinterpret_cast<const char *>(&dataLen), 4);
+  f.write(reinterpret_cast<const char *>(pcm.data()), static_cast<std::streamsize>(dataLen));
+}
+void playWav(const std::string &path, float vol) {
+  if (!g_vm) return;
+  JNIEnv *env = nullptr;
+  bool at = false;
+  const jint st = g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+  if (st == JNI_EDETACHED) {
+#ifdef __ANDROID__
+    if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+#else
+    if (g_vm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr) != JNI_OK) return;
+#endif
+    at = true;
+  } else if (st != JNI_OK || !env) return;
+  env->PushLocalFrame(32);
+  auto clr = [&]() { if (env->ExceptionCheck()) env->ExceptionClear(); };
+  jclass mpc = env->FindClass("android/media/MediaPlayer");
+  clr();
+  if (mpc) {
+    jmethodID ctor = env->GetMethodID(mpc, "<init>", "()V");
+    jmethodID setDS = env->GetMethodID(mpc, "setDataSource", "(Ljava/lang/String;)V");
+    jmethodID prep = env->GetMethodID(mpc, "prepare", "()V");
+    jmethodID start = env->GetMethodID(mpc, "start", "()V");
+    jmethodID stop = env->GetMethodID(mpc, "stop", "()V");
+    jmethodID rel = env->GetMethodID(mpc, "release", "()V");
+    jmethodID isPl = env->GetMethodID(mpc, "isPlaying", "()Z");
+    jmethodID setVol = env->GetMethodID(mpc, "setVolume", "(FF)V");
+    clr();
+    jobject mp = ctor ? env->NewObject(mpc, ctor) : nullptr;
+    clr();
+    if (mp && setDS && prep && start && stop && rel && isPl) {
+      env->CallVoidMethod(mp, setDS, env->NewStringUTF(path.c_str()));
+      bool ok = !env->ExceptionCheck();
+      clr();
+      if (ok) { env->CallVoidMethod(mp, prep); ok = !env->ExceptionCheck(); clr(); }
+      if (ok && setVol) { env->CallVoidMethod(mp, setVol, static_cast<double>(vol), static_cast<double>(vol)); clr(); }
+      if (ok) { env->CallVoidMethod(mp, start); ok = !env->ExceptionCheck(); clr(); }
+      if (ok) {
+        for (int i = 0; i < 120 && !g_shutting.load(); ++i) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          const jboolean p = env->CallBooleanMethod(mp, isPl);
+          if (env->ExceptionCheck()) { env->ExceptionClear(); break; }
+          if (!p) break;
+        }
+        env->CallVoidMethod(mp, stop);
+        clr();
+      }
+      env->CallVoidMethod(mp, rel);
+      clr();
+    }
+  }
+  env->PopLocalFrame(nullptr);
+  if (at) g_vm->DetachCurrentThread();
+}
+// kind: 0 pet, 1 talk (text drives the babble), 2 level up, 3 evolve, 4 task done
+void voice(const Species &sp, int kind, const std::string &text) {
+  if (!g_voiceOn || g_volume <= 0 || g_dir.empty() || g_shutting.load()) return;
+  if (g_voiceBusy.exchange(true)) return;
+  const VoiceStyle vs = styleFor(sp);
+  const std::string path = g_dir + "/voice.wav";
+  const float vol = static_cast<float>(g_volume) / 100.0f;
+  const bool rare = sp.rarity == 1;
+  std::thread([vs, kind, text, path, vol, rare]() {
+    std::vector<int16_t> pcm;
+    uint32_t rs = static_cast<uint32_t>(std::time(nullptr)) | 1u;
+    auto gap = [&](float sec) { pcm.insert(pcm.end(), static_cast<size_t>(sec * 22050), 0); };
+    if (kind == 0) {
+      blip(pcm, vs.f0, vs.glide, vs.vib, vs.noise, vs.len, vs.harm, 1.0f, rs);
+    } else if (kind == 1) {
+      const size_t nb = std::min<size_t>(16, std::max<size_t>(3, text.size() / 3));
+      for (size_t i = 0; i < nb; ++i) {
+        rs = rs * 1664525u + 1013904223u;
+        const float k = 0.8f + static_cast<float>(rs >> 20 & 255) / 255.0f * (rare ? 0.55f : 0.4f);
+        blip(pcm, vs.f0 * k, vs.glide * 0.5f, vs.vib * 0.5f, vs.noise * 0.5f, 0.07f + 0.03f * static_cast<float>(i % 2), vs.harm, 0.8f, rs);
+        gap(0.03f);
+      }
+    } else {
+      const float steps[5] = {1.0f, 1.25f, 1.5f, 2.0f, 2.5f};
+      const int n = kind == 3 ? 5 : kind == 2 ? 4 : 2;
+      for (int i = 0; i < n; ++i) { blip(pcm, vs.f0 * 1.4f * steps[i], 0.1f, 4, 0.0f, 0.12f, 2, 0.9f, rs); gap(0.015f); }
+    }
+    writeWav(path, pcm);
+    playWav(path, vol);
+    g_voiceBusy = false;
+  }).detach();
+}
+
 // ------------------------------------------------------------------ talking
 void say(const std::string &text, double secs = 5.0) {
   g_bubble = text;
   g_bubbleUntil = nowS() + secs;
+  voice(activeSp(), 1, text);
 }
 std::string timeFlavour() {
   std::time_t t = std::time(nullptr);
@@ -284,7 +483,7 @@ void speak(int ctx) {
   if (sp.rarity == 0) {
     if (ctx == 3) say("Whoa! I evolved into " + sp.evo[std::min(2, stageOfLevel(levelOf(xpOf(sp.name))))] + "!", 6);
     else if (ctx == 2) say("Level up!", 4);
-    else if (ctx == 1 || ctx == 7 || ctx == 0) say(kSoundByShape[sp.shape], 2.5);
+    else if (ctx == 1 || ctx == 7 || ctx == 0) say(kSoundByShape[sp.shape % 20], 2.5);
     return;
   }
   static const char *idle[5][6] = {
@@ -298,18 +497,18 @@ void speak(int ctx) {
   const std::string tf = timeFlavour();
   switch (ctx) {
     case 0: {
-      if (tf == "night" && rng() % 3 == 0) say(std::string("It is late... get some rest soon, ok?") + tail[sp.cat], 6);
-      else if (tf == "morning" && rng() % 3 == 0) say(std::string("Good morning! Ready for today?") + tail[sp.cat], 6);
-      else say(idle[sp.cat][rng() % 6], 6);
+      if (tf == "night" && rng() % 3 == 0) say(std::string("It is late... get some rest soon, ok?") + tail[std::min(sp.cat, 4)], 6);
+      else if (tf == "morning" && rng() % 3 == 0) say(std::string("Good morning! Ready for today?") + tail[std::min(sp.cat, 4)], 6);
+      else say(idle[std::min(sp.cat, 4)][rng() % 6], 6);
       break;
     }
-    case 1: say(std::string("Hehe, that tickles!") + tail[sp.cat], 4); break;
+    case 1: say(std::string("Hehe, that tickles!") + tail[std::min(sp.cat, 4)], 4); break;
     case 2: say("Level up! I feel so strong now!", 5); break;
     case 3: say("Look at me! I evolved into " + sp.evo[std::min(2, stageOfLevel(levelOf(xpOf(sp.name))))] + "!", 7); break;
-    case 4: say(std::string("Task complete! You are amazing!") + tail[sp.cat], 5); break;
+    case 4: say(std::string("Task complete! You are amazing!") + tail[std::min(sp.cat, 4)], 5); break;
     case 5: say("Welcome back! I missed you, " + std::string("partner") + "!", 5); break;
     case 6: say("You have played a long time. Stretch and drink water!", 7); break;
-    default: say(std::string("Yum! Thank you!") + tail[sp.cat], 4); break;
+    default: say(std::string("Yum! Thank you!") + tail[std::min(sp.cat, 4)], 4); break;
   }
 }
 
@@ -321,8 +520,8 @@ void addXp(int amount) {
   g_xp[sp.name] = xpOf(sp.name) + amount;
   const int after = levelOf(xpOf(sp.name));
   if (after > before) {
-    if (stageOfLevel(after) > stageOfLevel(before)) { speak(3); toast(sp.name + " evolved into " + sp.evo[stageOfLevel(after)] + "!"); }
-    else { speak(2); toast(sp.name + " reached level " + std::to_string(after) + "!"); }
+    if (stageOfLevel(after) > stageOfLevel(before)) { speak(3); voice(sp, 3, ""); toast(sp.name + " evolved into " + sp.evo[stageOfLevel(after)] + "!"); }
+    else { speak(2); voice(sp, 2, ""); toast(sp.name + " reached level " + std::to_string(after) + "!"); }
   }
 }
 
@@ -336,6 +535,7 @@ void claim(int i) {
   ++g_tasksDone;
   addXp(t.reward);
   speak(4);
+  voice(activeSp(), 4, "");
   toast("+" + std::to_string(t.reward) + " XP for " + activeSp().name);
   saveState();
 }
@@ -391,13 +591,13 @@ void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, fl
 void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int stage, double t, int emo, float hop, float walk = 0.0f, int face = 1) {
   s *= 1.0f + 0.08f * static_cast<float>(stage);
   cy += static_cast<float>(std::sin(t * 2.2)) * 0.018f * s - hop * s;
-  if (walk > 0.0f) cy -= std::fabs(static_cast<float>(std::sin(t * 11.0))) * 0.045f * s;
+  if (walk > 0.0f) cy -= std::fabs(static_cast<float>(std::sin(t * 11.0))) * 0.075f * s;
   const uint32_t body = sp.c1, belly = sp.c2, acc = sp.c3, dark = 0xFF2A2233u;
   const bool chibi = sp.cat == 3, hero = sp.cat == 2;
   const uint32_t skin = 0xFFFFE0C8u;
   const uint32_t headCol = (chibi || hero) ? skin : body;
   const float fl = face < 0 ? -1.0f : 1.0f;
-  const float lean = walk * 0.03f * fl;
+  const float lean = walk * (0.035f * fl + 0.025f * static_cast<float>(std::sin(t * 11.0)));
   auto R = [&](float x0, float y0, float x1, float y1, float rad, uint32_t col) {
     const float a = (fl > 0 ? x0 : -x1) + lean, b = (fl > 0 ? x1 : -x0) + lean;
     dRect(v, cx + a * s, cy + y0 * s, (b - a) * s, (y1 - y0) * s, rad * s, col);
@@ -408,6 +608,26 @@ void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int s
   };
   const float step = static_cast<float>(std::sin(t * 11.0)) * walk;
   const float wag = static_cast<float>(std::sin(t * 4.0)) * 0.05f;
+  if (!sp.pic.empty()) { // your own picture: bounce, squash and sway so it looks alive
+    const float ar = static_cast<float>(sp.pw) / static_cast<float>(std::max(1, sp.ph));
+    float hh = s * 1.15f, ww = hh * ar;
+    if (ww > s * 1.4f) { ww = s * 1.4f; hh = ww / ar; }
+    const float bounce = walk > 0.0f ? std::fabs(static_cast<float>(std::sin(t * 11.0))) * 0.07f * s : 0.0f;
+    const float sq = 1.0f + (walk > 0.0f ? 0.05f * static_cast<float>(std::sin(t * 22.0)) : 0.02f * static_cast<float>(std::sin(t * 2.2)));
+    ww *= 1.0f / sq; hh *= sq;
+    R(-0.22f, 0.42f, 0.22f, 0.48f, 0.03f, 0x30000000u);
+    DrawCmd c;
+    c.type = DrawType::Image;
+    c.w = ww; c.h = hh;
+    c.x = cx - ww / 2 + walk * 0.02f * s * static_cast<float>(std::sin(t * 11.0));
+    c.y = cy + 0.46f * s - hh - bounce;
+    c.color = 0xFFFFFFFFu;
+    c.imageId = face < 0 ? sp.picM : sp.pic;
+    v.push_back(std::move(c));
+    if (stage >= 2) for (int i = 0; i < 4; ++i) { const float a = static_cast<float>(t) * 1.4f + static_cast<float>(i) * 1.5708f; C(std::cos(a) * 0.5f, -0.1f + std::sin(a) * 0.4f, 0.025f, 0xFFFFF3B0u); }
+    if (emo == 2) dText(v, cx + 0.30f * s, cy - 0.45f * s, 0.18f * s, 0xFFCCE0FFu, "z", 0.0f);
+    return;
+  }
 
   R(-0.20f, 0.42f, 0.20f, 0.48f, 0.03f, 0x30000000u); // shadow
   if (walk > 0.0f) for (int i = 0; i < 3; ++i) { const float ph = static_cast<float>(std::fmod(t * 2.0 + i * 0.33, 1.0)); C(-0.25f * fl - ph * 0.3f * fl, 0.46f - ph * 0.08f, 0.035f * (1.0f - ph), alphaOf(0xFFFFFFu, static_cast<int>(120 * (1.0f - ph)))); }
@@ -487,11 +707,11 @@ void drawBuddy(CmdList &v, float cx, float cy, float s, const Species &sp, int s
     R(-0.19f, 0.04f, 0.19f, 0.40f, 0.10f, outfit);
     if (!chibi && !hero) C(0, 0.22f, 0.11f, belly);
     if (chibi) { R(-0.13f, 0.04f, 0.13f, 0.12f, 0.03f, 0xFFFFFFFFu); T(-0.20f, 0.40f, 0.20f, 0.40f, 0.0f, 0.46f, shade(outfit, 0.9f)); }
-    C(-0.11f, 0.43f - std::max(0.0f, step) * 0.07f, 0.06f, shade(outfit, 0.8f)); C(0.11f, 0.43f - std::max(0.0f, -step) * 0.07f, 0.06f, shade(outfit, 0.8f));
+    C(-0.11f + step * 0.05f, 0.43f - std::max(0.0f, step) * 0.12f, 0.065f, shade(outfit, 0.8f)); C(0.11f - step * 0.05f, 0.43f - std::max(0.0f, -step) * 0.12f, 0.065f, shade(outfit, 0.8f));
   }
   const float armUp = emo == 1 ? -0.10f : 0.0f;
-  C(-0.22f, 0.18f + armUp, 0.055f, headCol == skin ? skin : body);
-  C(0.22f, 0.18f + armUp * (static_cast<float>(std::sin(t * 9)) > 0 ? 1.0f : 0.4f), 0.055f, headCol == skin ? skin : body);
+  C(-0.22f, 0.18f + armUp + step * 0.06f, 0.055f, headCol == skin ? skin : body);
+  C(0.22f, 0.18f + armUp * (static_cast<float>(std::sin(t * 9)) > 0 ? 1.0f : 0.4f) - step * 0.06f, 0.055f, headCol == skin ? skin : body);
   if (hero) { C(0, 0.18f, 0.06f, acc); T(-0.04f, 0.17f, 0.04f, 0.17f, 0.0f, 0.10f, 0xFFFFE066u); }
   if (sp.shape == 5) { R(-0.19f, 0.02f, 0.19f, 0.40f, 0.12f, body); C(0, 0.22f, 0.15f, belly); }
   // head
@@ -584,7 +804,7 @@ void bubble(CmdList &v, float x, float y, const std::string &text, float W) {
 }
 
 // ------------------------------------------------------------------ layout + hit tests
-struct Lay { Rect panel, close, tab[3], chip[5], card[6], prev, next, content; float cw = 0; };
+struct Lay { Rect panel, close, tab[3], chip[6], card[6], prev, next, content; float cw = 0; };
 Lay layout(float W, float H) {
   Lay l;
   const float pw = std::min(W - 16.0f, 640.0f), ph = std::min(H - 16.0f, 430.0f);
@@ -593,8 +813,8 @@ Lay layout(float W, float H) {
   const float tw = (pw - 20 - 2 * 6) / 3.0f;
   for (int i = 0; i < 3; ++i) l.tab[i] = {l.panel.x + 10 + static_cast<float>(i) * (tw + 6), l.panel.y + 44, tw, 32};
   l.content = {l.panel.x + 10, l.panel.y + 84, pw - 20, ph - 94};
-  const float cw = (l.content.w - 4 * 6) / 5.0f;
-  for (int i = 0; i < 5; ++i) l.chip[i] = {l.content.x + static_cast<float>(i) * (cw + 6), l.content.y, cw, 30};
+  const float cw = (l.content.w - 5 * 6) / 6.0f;
+  for (int i = 0; i < 6; ++i) l.chip[i] = {l.content.x + static_cast<float>(i) * (cw + 6), l.content.y, cw, 30};
   const float gh = l.content.h - 30 - 8 - 34 - 8;
   const float cardW = (l.content.w - 2 * 8) / 3.0f, cardH = (gh - 8) / 2.0f;
   for (int i = 0; i < 6; ++i) l.card[i] = {l.content.x + static_cast<float>(i % 3) * (cardW + 8), l.content.y + 38 + static_cast<float>(i / 3) * (cardH + 8), cardW, cardH};
@@ -662,7 +882,7 @@ void render() {
     const char *tabs[3] = {"Choose", "Tasks", "My Buddy"};
     for (int i = 0; i < 3; ++i) button(v, l.tab[i], g_tab == i ? 0xFFEC4899u : 0xFFB39DDBu, tabs[i], 15);
     if (g_tab == 0) {
-      for (int i = 0; i < 5; ++i) button(v, l.chip[i], g_cat == i ? 0xFFF472B6u : 0xFFC9B6E8u, kCatName[i], 13);
+      for (int i = 0; i < 6; ++i) button(v, l.chip[i], g_cat == i ? 0xFFF472B6u : 0xFFC9B6E8u, kCatName[i], 12);
       const std::vector<int> list = catList();
       const int pages = std::max(1, static_cast<int>((list.size() + 5) / 6));
       g_page = std::clamp(g_page, 0, pages - 1);
@@ -744,13 +964,13 @@ void tick(double dt) {
     float tx = g_tgtX, ty = g_posY;
     if (g_dragging) { tx = g_posX; }
     else if (t > g_nextWander && t > g_restUntil) {
-      if (rng() % 3 == 0) { g_restUntil = t + 5 + static_cast<double>(rng() % 10); }
-      else { g_tgtX = std::clamp(g_posX + (static_cast<float>(rng() % 200) / 200.0f - 0.5f) * (g_anchor == 1 ? 0.10f : 0.28f), 0.05f, 0.95f); }
-      g_nextWander = t + 4 + static_cast<double>(rng() % 8);
+      if (rng() % 6 == 0) { g_restUntil = t + 2 + static_cast<double>(rng() % 4); }
+      else { g_tgtX = std::clamp(g_posX + (static_cast<float>(rng() % 200) / 200.0f - 0.5f) * (g_anchor == 1 ? 0.18f : 0.34f), 0.05f, 0.95f); }
+      g_nextWander = t + 2 + static_cast<double>(rng() % 4);
     }
     if (!g_dragging) tx = g_tgtX;
     const float dx = tx - g_curX;
-    const float speed = g_dragging ? 0.45f : 0.10f;
+    const float speed = g_dragging ? 0.45f : 0.16f;
     g_moving = std::fabs(dx) > 0.006f && (g_dragging || t > g_restUntil);
     if (g_moving) { g_curX += std::clamp(dx, -speed * fdt, speed * fdt); g_face = dx > 0 ? 1 : -1; }
     g_curY += std::clamp(ty - g_curY, -0.5f * fdt, 0.5f * fdt);
@@ -778,7 +998,7 @@ int hitPanel(const Lay &l, float x, float y, int &arg) {
   if (l.close.has(x, y)) return 1;
   for (int i = 0; i < 3; ++i) if (l.tab[i].has(x, y)) { arg = i; return 2; }
   if (g_tab == 0) {
-    for (int i = 0; i < 5; ++i) if (l.chip[i].has(x, y)) { arg = i; return 3; }
+    for (int i = 0; i < 6; ++i) if (l.chip[i].has(x, y)) { arg = i; return 3; }
     if (l.prev.has(x, y)) return 5;
     if (l.next.has(x, y)) return 6;
     for (int i = 0; i < 6; ++i) if (l.card[i].has(x, y)) { arg = i; return 4; }
@@ -795,8 +1015,8 @@ void pet() {
   g_hopUntil = nowS() + 0.8;
   g_lastAction = nowS();
   progress(2, 1);
+  voice(activeSp(), 0, "");
   speak(1);
-  if (activeSp().rarity == 0 || true) addXp(0);
 }
 
 bool onTouch(const pl::input::TouchEvent &e) {
@@ -912,6 +1132,8 @@ void onConfigChanged(std::string_view id, std::string_view key, std::string_view
     if (g_anchor == 1) { g_posX = 0.58f; g_posY = 0.80f; g_tgtX = g_posX; }   // stands next to you in 3rd person
     else if (g_anchor == 2) { g_posX = 0.10f; g_posY = 0.82f; g_tgtX = g_posX; }
   }
+  else if (key == "voiceOn") g_voiceOn = v == "true";
+  else if (key == "volume") g_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
   else if (key == "talk") g_talk = v == "true";
   else if (key == "bar") g_bar = v == "true";
   else if (key == "openPanel") g_panel = true;
@@ -938,12 +1160,14 @@ class BuddyMod {
 public:
   bool load(pl::mod::ModContext &context) {
     g_shutting = false;
+    g_vm = context.javaVm();
     try { std::filesystem::create_directories(context.dataDir()); } catch (...) {}
     g_dir = context.dataDir().string();
     {
       std::lock_guard<std::mutex> lock(g_m);
       buildRoster();
       loadCustom(g_dir);
+      loadPics(g_dir);
       loadState();
       g_curX = g_tgtX = g_posX; g_curY = g_posY; g_lastAction = nowS();
       if (findSpecies(g_active) < 0 || g_roster[static_cast<size_t>(findSpecies(g_active))].name != g_active) g_active = g_roster[0].name;
@@ -960,6 +1184,8 @@ public:
             .config("scale", "Buddy size", ConfigType::Radio, std::to_string(g_scale), "Small,Medium,Large")
             .config("server", "Where are you playing? (tasks change)", ConfigType::Radio, std::to_string(g_server), "Single-player,Hive,CubeCraft,Lifeboat,NetherGames,Galaxite,Other server")
             .config("anchor", "Where the buddy stays", ConfigType::Radio, std::to_string(g_anchor), "Free (drag me),Next to me (3rd person view),Bottom-left corner")
+            .config("voiceOn", "Buddy voice / sounds", ConfigType::Toggle, g_voiceOn ? "true" : "false")
+            .config("volume", "Buddy volume", ConfigType::SliderInt, std::to_string(g_volume), "0", "100")
             .config("talk", "Buddy talks (speech bubbles)", ConfigType::Toggle, g_talk ? "true" : "false")
             .config("bar", "Show name and XP bar", ConfigType::Toggle, g_bar ? "true" : "false")
             .config("resetPos", "Reset buddy position", ConfigType::Button, "true")

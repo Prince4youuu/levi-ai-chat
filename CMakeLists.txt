@@ -110,7 +110,8 @@ set_target_properties(levi_chat PROPERTIES
 add_library(levi_buddy SHARED src/BuddyMod.cpp)
 target_include_directories(levi_buddy PRIVATE
     "${preloader_android_SOURCE_DIR}/include"
-    "${fmt_SOURCE_DIR}/include")
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
 target_compile_definitions(levi_buddy PRIVATE FMT_HEADER_ONLY=1)
 target_compile_options(levi_buddy PRIVATE
     -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
@@ -122,4 +123,3 @@ endif()
 target_link_options(levi_buddy PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(levi_buddy PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
-    
