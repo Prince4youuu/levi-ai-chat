@@ -203,6 +203,8 @@ bool g_moving = false, g_dragging = false;
 double g_restUntil = 0, g_nextWander = 0, g_lastAction = 0;
 int g_scale = 1;
 bool g_talk = true, g_bar = true;
+double g_joy = 60.0, g_nextDance = 0, g_nextSad = 0; // happiness 0..100
+void addJoy(double d) { g_joy = std::clamp(g_joy + d, 0.0, 100.0); }
 int g_tasksDone = 0, g_totalPlayMin = 0;
 long g_day = 0;
 struct Task { int kind = 0, target = 1, reward = 10, progress = 0; bool claimed = false; int var = 0; };
@@ -251,7 +253,7 @@ void saveState() {
   if (g_dir.empty()) return;
   std::ofstream f(g_dir + "/state.txt", std::ios::trunc);
   f << "active=" << g_active << "\nposx=" << g_posX << "\nposy=" << g_posY << "\nscale=" << g_scale << "\ntalk=" << g_talk
-    << "\nserver=" << g_server << "\nanchor=" << g_anchor << "\nview=" << g_view << "\nvoiceOn=" << g_voiceOn << "\nvolume=" << g_volume << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
+    << "\nserver=" << g_server << "\nanchor=" << g_anchor << "\njoy=" << g_joy << "\nview=" << g_view << "\nvoiceOn=" << g_voiceOn << "\nvolume=" << g_volume << "\nbar=" << g_bar << "\ntasksDone=" << g_tasksDone << "\ntotalPlay=" << g_totalPlayMin << "\nday=" << g_day
     << "\nfeeds=" << g_feedsToday << "\ndaySec=" << static_cast<long>(g_dayPlaySec) << "\n";
   for (int i = 0; i < 4; ++i) f << "t" << i << "=" << g_tasks[i].kind << "," << g_tasks[i].target << "," << g_tasks[i].reward << "," << g_tasks[i].progress << "," << g_tasks[i].claimed << "," << g_tasks[i].var << "\n";
   for (const auto &kv : g_xp) f << "xp." << kv.first << "=" << kv.second << "\n";
@@ -269,6 +271,7 @@ void loadState() {
     else if (k == "scale") g_scale = std::clamp(std::atoi(v.c_str()), 0, 2);
     else if (k == "talk") g_talk = v == "1";
     else if (k == "bar") g_bar = v == "1";
+    else if (k == "joy") g_joy = std::clamp(std::atof(v.c_str()), 0.0, 100.0);
     else if (k == "server") g_server = std::clamp(std::atoi(v.c_str()), 0, 6);
     else if (k == "voiceOn") g_voiceOn = v == "1";
     else if (k == "volume") g_volume = std::clamp(std::atoi(v.c_str()), 0, 100);
@@ -534,6 +537,7 @@ void claim(int i) {
   if (t.claimed || t.progress < t.target) return;
   t.claimed = true;
   ++g_tasksDone;
+  addJoy(15);
   addXp(t.reward);
   speak(4);
   voice(activeSp(), 4, "");
@@ -974,7 +978,10 @@ void render() {
       const int a = xpAtLevel(lvl), b = lvl >= 30 ? xpAtLevel(30) + 1 : xpAtLevel(lvl + 1);
       const float f = lvl >= 30 ? 1.0f : std::clamp(static_cast<float>(xpOf(sp.name) - a) / static_cast<float>(std::max(1, b - a)), 0.0f, 1.0f);
       dRect(v, bx - bw / 2, by + s * 0.55f, bw * f, 8, 4, 0xFFEC4899u);
-      dText(v, bx, by + s * 0.55f + 26, 14, 0xFFFFFFFFu, sp.name + "  Lv " + std::to_string(lvl), -2.0f);
+      const float jf = static_cast<float>(g_joy / 100.0);
+      dRect(v, bx - bw / 2, by + s * 0.55f + 11, bw, 5, 2, 0x66000000u);
+      dRect(v, bx - bw / 2, by + s * 0.55f + 11, bw * jf, 5, 2, g_joy >= 60 ? 0xFFFFD43Bu : (g_joy >= 25 ? 0xFFFF9F43u : 0xFF7AA2FFu));
+      dText(v, bx, by + s * 0.55f + 34, 14, 0xFFFFFFFFu, sp.name + "  Lv " + std::to_string(lvl), -2.0f);
     }
     if (g_talk && t < g_bubbleUntil && !g_bubble.empty()) bubble(v, bx, by - s * 0.62f, g_bubble, W);
     if (t < g_starUntil) drawStar(v, g_starX * W, g_starY * H, 20, t);
@@ -1048,6 +1055,12 @@ void render() {
       const int nextEvo = st == 0 ? 10 : st == 1 ? 20 : 0;
       dText(v, tx, l.content.y + 146, 14, 0xFF8E6BA8, nextEvo ? "Evolves at level " + std::to_string(nextEvo) : "Fully evolved!");
       dText(v, tx, l.content.y + 168, 13, 0xFF9C7BB0, c.rarity ? "Rare: talks about time, tasks, levels" : "Makes cute sounds. Rare ones talk!");
+      {
+        const float jw = l.content.w * 0.46f;
+        dText(v, tx, l.content.y + 192, 13, 0xFF9C7BB0, std::string("Happiness: ") + (g_joy >= 80 ? "Super happy!" : g_joy >= 50 ? "Happy" : g_joy >= 25 ? "Okay" : "Lonely"));
+        dRect(v, tx, l.content.y + 198, jw, 10, 5, 0xFFEBD9F7u);
+        dRect(v, tx, l.content.y + 198, jw * static_cast<float>(g_joy / 100.0), 10, 5, 0xFFFFC53Du);
+      }
       button(v, feedBtn(l), 0xFF3DBE7Au, "Feed", 16);
       button(v, petBtn(l), 0xFFEC4899u, "Pet", 16);
       dText(v, tx, l.content.y + l.content.h - 100, 13, 0xFF9C7BB0, "Tasks done: " + std::to_string(g_tasksDone));
@@ -1086,6 +1099,11 @@ void tick(double dt) {
     g_moving = std::fabs(dx) > 0.006f && (g_dragging || t > g_restUntil);
     if (g_moving) { g_curX += std::clamp(dx, -speed * fdt, speed * fdt); g_face = dx > 0 ? 1 : -1; }
     g_curY += std::clamp(ty - g_curY, -0.5f * fdt, 0.5f * fdt);
+  }
+  g_joy = std::max(0.0, g_joy - dt * 0.02); // slow decay: ~1 point per 50 s
+  if (g_joy >= 80 && t > g_nextDance && !g_dragging && t > g_hopUntil) { g_hopUntil = t + 1.4; g_nextDance = t + 18 + static_cast<double>(rng() % 20); }
+  if (g_joy < 25 && t > g_nextSad && t > g_bubbleUntil) {
+    g_bubble = "I feel lonely... pet me?"; g_bubbleUntil = t + 4; g_nextSad = t + 150;
   }
   if (t > g_blinkAt + 3.0 + static_cast<double>(rng() % 3)) g_blinkAt = t + 0.15;
   if (g_nextTalk == 0) g_nextTalk = t + 6;
@@ -1127,6 +1145,7 @@ void pet() {
   g_hopUntil = nowS() + 0.8;
   g_lastAction = nowS();
   progress(2, 1);
+  addJoy(8);
   voice(activeSp(), 0, "");
   speak(1);
 }
@@ -1175,7 +1194,7 @@ bool onTouch(const pl::input::TouchEvent &e) {
       case 6: ++g_page; break;
       case 7: if (g_tasks[arg].kind == 6 && g_tasks[arg].progress < g_tasks[arg].target) g_tasks[arg].progress = g_tasks[arg].target; claim(arg); break;
       case 8: {
-        if (g_feedsToday < 3) { ++g_feedsToday; addXp(5); progress(3, 1); }
+        if (g_feedsToday < 3) { ++g_feedsToday; addXp(5); addJoy(12); progress(3, 1); }
         else toast("Your buddy is full for today!");
         g_hopUntil = nowS() + 0.8; speak(7); saveState();
         break;
