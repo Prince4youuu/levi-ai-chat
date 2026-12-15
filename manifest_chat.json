@@ -1,1 +1,10 @@
-{"type":"preload-native","name":"Friends Chat","author":"You","version":"1.0.0","entry":"liblevi_chat.so","minecraft_versions":[]}
+{
+  "type": "preload-native",
+  "name": "Friends Chat",
+  "author": "You",
+  "version": "1.0.0",
+  "entry": "liblevi_chat.so",
+  "minecraft_versions": [],
+  "description": "Chat with your friends in a private room, right on screen.",
+  "icon": "icon.png"
+}

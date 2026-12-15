@@ -545,7 +545,6 @@ public:
             .config("style", "Style", ConfigType::Radio, std::to_string(g_style),
                     "Anime,Realistic photo,Pixel art,Minecraft blocky,Fantasy painting,Cute chibi,Plain")
             .config("size", "Shape", ConfigType::Radio, std::to_string(g_size), "Square,Wide,Tall")
-            .config("pkey", "Pollinations key (optional, only if the free one stops)", ConfigType::Text, g_key)
             .onConfigChanged(onConfigChanged)
             .registerModule();
     (void)pl::modmenu::ButtonBuilder(kButtonId, "AI Imagine")

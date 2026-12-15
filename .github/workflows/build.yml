@@ -26,8 +26,9 @@ jobs:
           mkdir -p dist/ai-chat
           cp build/out/libai_chat.so dist/ai-chat/
           cp manifest.json dist/ai-chat/
+          cp icons/ai_chat.png dist/ai-chat/icon.png
           cd dist/ai-chat
-          zip -r ../ai-chat.levipack manifest.json libai_chat.so
+          zip -r ../ai-chat.levipack icon.png manifest.json libai_chat.so
           cd ..
           unzip -l ai-chat.levipack
 
@@ -41,8 +42,9 @@ jobs:
           mkdir -p dist/ai-imagine
           cp build/out/libai_imagine.so dist/ai-imagine/
           cp manifest_imagine.json dist/ai-imagine/manifest.json
+          cp icons/imagine.png dist/ai-imagine/icon.png
           cd dist/ai-imagine
-          zip -r ../ai-imagine.levipack manifest.json libai_imagine.so
+          zip -r ../ai-imagine.levipack icon.png manifest.json libai_imagine.so
           cd ..
           unzip -l ai-imagine.levipack
 
@@ -56,8 +58,9 @@ jobs:
           mkdir -p dist/friends-chat
           cp build/out/liblevi_chat.so dist/friends-chat/
           cp manifest_chat.json dist/friends-chat/manifest.json
+          cp icons/friends.png dist/friends-chat/icon.png
           cd dist/friends-chat
-          zip -r ../friends-chat.levipack manifest.json liblevi_chat.so
+          zip -r ../friends-chat.levipack icon.png manifest.json liblevi_chat.so
           cd ..
           unzip -l friends-chat.levipack
 
@@ -71,8 +74,9 @@ jobs:
           mkdir -p dist/buddy
           cp build/out/liblevi_buddy.so dist/buddy/
           cp manifest_buddy.json dist/buddy/manifest.json
+          cp icons/buddy.png dist/buddy/icon.png
           cd dist/buddy
-          zip -r ../buddy.levipack manifest.json liblevi_buddy.so
+          zip -r ../buddy.levipack icon.png manifest.json liblevi_buddy.so
           cd ..
           unzip -l buddy.levipack
 

@@ -1,1 +1,10 @@
-{"type":"preload-native","name":"AI Imagine","author":"You","version":"1.0.0","entry":"libai_imagine.so","minecraft_versions":[]}
+{
+  "type": "preload-native",
+  "name": "AI Imagine",
+  "author": "You",
+  "version": "1.0.0",
+  "entry": "libai_imagine.so",
+  "minecraft_versions": [],
+  "description": "Type an idea and get a picture. Includes a YouTube search button.",
+  "icon": "icon.png"
+}

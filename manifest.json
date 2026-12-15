@@ -4,5 +4,7 @@
   "author": "You",
   "version": "1.0.0",
   "entry": "libai_chat.so",
-  "minecraft_versions": []
+  "minecraft_versions": [],
+  "description": "Chat with an AI friend right in the game. Pick a character, talk, play music.",
+  "icon": "icon.png"
 }

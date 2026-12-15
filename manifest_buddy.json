@@ -1,1 +1,10 @@
-{"type":"preload-native","name":"Buddy Pack","author":"You","version":"1.0.0","entry":"liblevi_buddy.so","minecraft_versions":[]}
+{
+  "type": "preload-native",
+  "name": "Buddy Pack",
+  "author": "You",
+  "version": "1.0.0",
+  "entry": "liblevi_buddy.so",
+  "minecraft_versions": [],
+  "description": "A cute buddy that walks on your screen. Pet it, level it up, finish daily tasks.",
+  "icon": "icon.png"
+}

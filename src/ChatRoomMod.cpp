@@ -2439,10 +2439,6 @@ public:
             .config("myid", "Your ID for friends and private chat (e.g. mimi_77)", ConfigType::Text, g_myId)
             .config("theme", "Look: colour theme", ConfigType::Radio, std::to_string(g_theme),
                     "Violet Night,Candy Pink,Ocean,Forest,Midnight")
-            .config("accent", "Your own colour (hex like #FF66AA, empty = theme colour)", ConfigType::Text, g_customHex)
-            .config("opacity", "Chat box see-through (lower = more see-through)", ConfigType::SliderInt, std::to_string(g_opacity), "30", "100")
-            .config("psize", "Chat box size", ConfigType::Radio, std::to_string(g_panelSize), "Small,Medium,Large")
-            .config("pside", "Chat box position", ConfigType::Radio, std::to_string(g_panelSide), "Left,Center,Right")
             .config("openPanel", "Open chat", ConfigType::Button, "true")
             .onConfigChanged(onConfigChanged)
             .registerModule();
