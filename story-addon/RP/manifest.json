@@ -1,0 +1,13 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "The Cursed Soul - Resources",
+    "description": "Background music for The Cursed Soul",
+    "uuid": "1c7e9a2b-5d4f-4b8e-9a6c-3f2e1d0c9b8a",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 26, 70]
+  },
+  "modules": [
+    { "type": "resources", "uuid": "7a3c5e1f-2b9d-4c8a-8e6f-5d4c3b2a1f0e", "version": [1, 0, 0] }
+  ]
+}

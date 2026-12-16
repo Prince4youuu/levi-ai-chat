@@ -1,0 +1,17 @@
+{
+  "format_version": "1.14.0",
+  "sound_definitions": {
+    "cursed.bgm.calm": {
+      "category": "music",
+      "sounds": [ { "name": "sounds/music/calm", "stream": true, "volume": 0.5 } ]
+    },
+    "cursed.bgm.battle": {
+      "category": "music",
+      "sounds": [ { "name": "sounds/music/battle", "stream": true, "volume": 0.55 } ]
+    },
+    "cursed.bgm.ritual": {
+      "category": "music",
+      "sounds": [ { "name": "sounds/music/ritual", "stream": true, "volume": 0.6 } ]
+    }
+  }
+}
