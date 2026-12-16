@@ -84,3 +84,17 @@ jobs:
         with:
           name: buddy-levipack
           path: dist/buddy.levipack
+
+      - name: Package Reply Helper
+        run: |
+          mkdir -p dist/reply-helper
+          cp build/out/libreply_helper.so dist/reply-helper/libreply_helper.so
+          cp manifest_reply.json dist/reply-helper/manifest.json
+          cp icons/reply.png dist/reply-helper/icon.png
+          cd dist/reply-helper
+          zip -r ../reply-helper.levipack icon.png manifest.json libreply_helper.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reply-helper-levipack
+          path: dist/reply-helper.levipack

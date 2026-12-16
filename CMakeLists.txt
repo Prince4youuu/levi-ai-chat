@@ -123,3 +123,21 @@ endif()
 target_link_options(levi_buddy PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(levi_buddy PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+# ---- fifth pack: Reply Helper (chat reply suggestions) ----
+add_library(reply_helper SHARED src/ReplyMod.cpp)
+target_include_directories(reply_helper PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
+target_compile_definitions(reply_helper PRIVATE FMT_HEADER_ONLY=1)
+target_compile_options(reply_helper PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(reply_helper PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(reply_helper PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(reply_helper PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(reply_helper PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")

@@ -1,0 +1,10 @@
+{
+  "type": "preload-native",
+  "name": "Reply Helper",
+  "author": "You",
+  "version": "1.0.0",
+  "description": "Reads the game chat and suggests replies. Tap one to copy, or let AI write your message.",
+  "entry": "libreply_helper.so",
+  "icon": "icon.png",
+  "minecraft_versions": []
+}
