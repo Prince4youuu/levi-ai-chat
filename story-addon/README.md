@@ -21,3 +21,9 @@ Story addon: fake players, 6 biome tasks, real vs fake temple search (2 minutes)
 - Mythical items are vanilla items with custom names and lore. Custom textures and animated equips need a resource pack, which is not included yet.
 - NPCs are villagers with name tags. Real player skins are not possible from script.
 - The temple is built from blocks at the spawn point. It needs an open flat area.
+
+## Version 1.26.70 update
+- `@minecraft/server` is set to 2.9.0, the version Microsoft lists for 1.26.40. If your 1.26.70 needs a newer one, change it in `manifest.json`.
+- Tasks are harder: 90 seconds in each biome plus 5 hostile kills, and leaving the biome resets the timer.
+- Temple search: 6 altars, 150 seconds, hold 5 seconds on the real one. The real one whispers soul particles.
+- Ritual: 3 phases. Echoes at half health, and a faster particle aura at 20%.
