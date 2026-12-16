@@ -98,3 +98,17 @@ jobs:
         with:
           name: reply-helper-levipack
           path: dist/reply-helper.levipack
+
+      - name: Package English Tutor
+        run: |
+          mkdir -p dist/english-tutor
+          cp build/out/libenglish_tutor.so dist/english-tutor/libenglish_tutor.so
+          cp manifest_tutor.json dist/english-tutor/manifest.json
+          cp icons/tutor.png dist/english-tutor/icon.png
+          cd dist/english-tutor
+          zip -r ../english-tutor.levipack icon.png manifest.json libenglish_tutor.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: english-tutor-levipack
+          path: dist/english-tutor.levipack

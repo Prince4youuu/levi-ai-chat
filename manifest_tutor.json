@@ -1,0 +1,10 @@
+{
+  "type": "preload-native",
+  "name": "English Tutor",
+  "author": "You",
+  "version": "1.0.0",
+  "description": "Learn English from Hinglish while you play: teacher, advanced dictionary, quiz and chat explainer.",
+  "entry": "libenglish_tutor.so",
+  "icon": "icon.png",
+  "minecraft_versions": []
+}

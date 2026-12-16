@@ -41,7 +41,7 @@ namespace {
 constexpr const char *kTag = "LeviReply";
 constexpr const char *kModuleId = "reply_helper.module";
 constexpr const char *kButtonId = "reply_helper.btn_open";
-constexpr const char *kModel = "gemini-2.5-flash";
+constexpr const char *kModel = "gemini-3.6-flash";
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__)
 
 using DrawCmd = pl::modmenu::DrawCommand;
@@ -574,6 +574,7 @@ bool askGemini(const std::string &key, const std::string &prompt, const std::str
                                 {{"Content-Type", "application/json"}, {"x-goog-api-key", key}}, body);
   if (!r.error.empty()) { err = r.error + ". Check your internet."; return false; }
   if (r.status == 400 || r.status == 401 || r.status == 403) { err = "Gemini key problem (error " + std::to_string(r.status) + "). Check the key in the Reply Helper menu."; return false; }
+  if (r.status == 404) { err = "The AI model name was not found (error 404). The mod needs an update."; return false; }
   if (r.status == 429) { err = "Too many requests. Wait a bit and try again."; return false; }
   if (r.status < 200 || r.status >= 300) { err = "Server error " + std::to_string(r.status) + ". Try again."; return false; }
   size_t p = r.body.find("\"text\"");

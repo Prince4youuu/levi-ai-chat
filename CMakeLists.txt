@@ -141,3 +141,21 @@ endif()
 target_link_options(reply_helper PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(reply_helper PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+# ---- sixth pack: English Tutor ----
+add_library(english_tutor SHARED src/TutorMod.cpp)
+target_include_directories(english_tutor PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
+target_compile_definitions(english_tutor PRIVATE FMT_HEADER_ONLY=1)
+target_compile_options(english_tutor PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(english_tutor PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(english_tutor PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(english_tutor PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(english_tutor PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
