@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include <stb_image_write.h>
@@ -888,4 +889,11 @@ public:
 namespace {
 ReplyMod g_mod;
 }
+#ifdef LEVI_SUITE
+bool suite_reply_load(pl::mod::ModContext &c) { return g_mod.load(c); }
+bool suite_reply_enable(pl::mod::ModContext &c) { return g_mod.enable(c); }
+bool suite_reply_disable(pl::mod::ModContext &c) { return g_mod.disable(c); }
+bool suite_reply_unload(pl::mod::ModContext &c) { return g_mod.unload(c); }
+#else
 PL_REGISTER_MOD(ReplyMod, g_mod)
+#endif

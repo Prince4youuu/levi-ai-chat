@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -32,6 +33,7 @@
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
 #include <stb_image.h>
+#define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include <stb_image_write.h>
@@ -5477,4 +5479,11 @@ AiChatMod g_mod;
 
 } // namespace
 
+#ifdef LEVI_SUITE
+bool suite_aichat_load(pl::mod::ModContext &c) { return g_mod.load(c); }
+bool suite_aichat_enable(pl::mod::ModContext &c) { return g_mod.enable(c); }
+bool suite_aichat_disable(pl::mod::ModContext &c) { return g_mod.disable(c); }
+bool suite_aichat_unload(pl::mod::ModContext &c) { return g_mod.unload(c); }
+#else
 PL_REGISTER_MOD(AiChatMod, g_mod)
+#endif

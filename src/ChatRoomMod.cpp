@@ -20,7 +20,9 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -2498,4 +2500,11 @@ public:
 namespace {
 ChatRoomMod g_mod;
 }
+#ifdef LEVI_SUITE
+bool suite_chatroom_load(pl::mod::ModContext &c) { return g_mod.load(c); }
+bool suite_chatroom_enable(pl::mod::ModContext &c) { return g_mod.enable(c); }
+bool suite_chatroom_disable(pl::mod::ModContext &c) { return g_mod.disable(c); }
+bool suite_chatroom_unload(pl::mod::ModContext &c) { return g_mod.unload(c); }
+#else
 PL_REGISTER_MOD(ChatRoomMod, g_mod)
+#endif

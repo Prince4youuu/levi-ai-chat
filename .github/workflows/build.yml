@@ -112,3 +112,17 @@ jobs:
         with:
           name: english-tutor-levipack
           path: dist/english-tutor.levipack
+
+      - name: Package Mystic Suite (all mods in one)
+        run: |
+          mkdir -p dist/suite
+          cp build/out/libmystic_suite.so dist/suite/libmystic_suite.so
+          cp manifest_suite.json dist/suite/manifest.json
+          cp icons/suite.png dist/suite/icon.png
+          cd dist/suite
+          zip -r ../mystic-suite.levipack icon.png manifest.json libmystic_suite.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mystic-suite-levipack
+          path: dist/mystic-suite.levipack

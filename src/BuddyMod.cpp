@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -1365,4 +1366,11 @@ public:
 namespace {
 BuddyMod g_mod;
 }
+#ifdef LEVI_SUITE
+bool suite_buddy_load(pl::mod::ModContext &c) { return g_mod.load(c); }
+bool suite_buddy_enable(pl::mod::ModContext &c) { return g_mod.enable(c); }
+bool suite_buddy_disable(pl::mod::ModContext &c) { return g_mod.disable(c); }
+bool suite_buddy_unload(pl::mod::ModContext &c) { return g_mod.unload(c); }
+#else
 PL_REGISTER_MOD(BuddyMod, g_mod)
+#endif

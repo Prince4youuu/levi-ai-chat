@@ -159,3 +159,24 @@ endif()
 target_link_options(english_tutor PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(english_tutor PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+# ---- ALL mods in one pack: Mystic Suite ----
+add_library(mystic_suite SHARED
+    src/SuiteMod.cpp src/AiChatMod.cpp src/BuddyMod.cpp src/ChatRoomMod.cpp
+    src/ImagineMod.cpp src/ReplyMod.cpp src/TutorMod.cpp)
+target_include_directories(mystic_suite PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
+target_compile_definitions(mystic_suite PRIVATE FMT_HEADER_ONLY=1 LEVI_SUITE=1)
+target_compile_options(mystic_suite PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(mystic_suite PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(mystic_suite PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(mystic_suite PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(mystic_suite PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+

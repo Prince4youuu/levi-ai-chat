@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -597,4 +598,11 @@ public:
 namespace {
 ImagineMod g_mod;
 }
+#ifdef LEVI_SUITE
+bool suite_imagine_load(pl::mod::ModContext &c) { return g_mod.load(c); }
+bool suite_imagine_enable(pl::mod::ModContext &c) { return g_mod.enable(c); }
+bool suite_imagine_disable(pl::mod::ModContext &c) { return g_mod.disable(c); }
+bool suite_imagine_unload(pl::mod::ModContext &c) { return g_mod.unload(c); }
+#else
 PL_REGISTER_MOD(ImagineMod, g_mod)
+#endif

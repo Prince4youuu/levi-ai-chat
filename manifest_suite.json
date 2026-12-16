@@ -1,0 +1,10 @@
+{
+  "type": "preload-native",
+  "name": "Mystic Suite",
+  "author": "You",
+  "version": "1.0.0",
+  "description": "All Mystic mods in one pack: AI Chat, Buddy, Friends Chat, AI Imagine, Reply Helper, English Tutor.",
+  "entry": "libmystic_suite.so",
+  "icon": "icon.png",
+  "minecraft_versions": []
+}
