@@ -348,8 +348,17 @@ struct Rect {
   float x = 0, y = 0, w = 0, h = 0;
   bool has(float px, float py) const { return px >= x && px <= x + w && py >= y && py <= y + h; }
 };
+void softShadow(CmdList &v, float x, float y, float w, float h, float rad) {
+  for (int i = 4; i >= 1; --i)
+    dRect(v, x - static_cast<float>(i) * 3.0f, y - static_cast<float>(i) * 3.0f + 7.0f, w + static_cast<float>(i) * 6.0f,
+          h + static_cast<float>(i) * 6.0f, rad + static_cast<float>(i) * 3.0f, 0x12000000u);
+}
 void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
-  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 14.0f), bg);
+  const float rad = std::min(r.h / 2, 16.0f);
+  dRect(v, r.x, r.y + 3, r.w, r.h, rad, 0x55000000u);                           // drop shadow
+  dRect(v, r.x, r.y, r.w, r.h, rad, bg);
+  dRect(v, r.x + 2, r.y + 2, r.w - 4, r.h * 0.42f, rad * 0.8f, 0x1EFFFFFFu);     // soft gloss on the top half
+  dText(v, r.x + r.w / 2 + 1, r.y + r.h / 2 + size * 0.35f + 1, size, 0x66000000u, label, -2.0f);
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, 0xFFFFFFFFu, label, -2.0f);
 }
 void surface(float &w, float &h) {
@@ -1203,6 +1212,7 @@ void drawGames(CmdList &v, float W, float H) {
   std::lock_guard<std::mutex> lock(g_gameMutex);
   const Pal P = T();
   const uint32_t kAcc = P.accent, kBtn = P.btn;
+  softShadow(v, g.panel.x, g.panel.y, g.panel.w, g.panel.h, 20);
   dRect(v, g.panel.x - 3, g.panel.y - 3, g.panel.w + 6, g.panel.h + 6, 22, T().border);
   dRect(v, g.panel.x, g.panel.y, g.panel.w, g.panel.h, 20, T().bg);
   for (int i = 0; i < 4; ++i) gbtn(v, g.tab[i], g_gameKind == i ? kAcc : kBtn, kGameLabel[i]);
@@ -1420,6 +1430,7 @@ void draw() {
   if (g_enabled.load() && g_open.load()) {
     const Lay l = layout(W, H, btnCount());
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    softShadow(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16);
     dRect(v, l.panel.x - 2, l.panel.y - 2, l.panel.w + 4, l.panel.h + 4, 18, T().border);
     dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16, T().bg);
     const std::string tp = topic();

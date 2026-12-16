@@ -586,8 +586,17 @@ uint32_t shade(uint32_t c, float k) {
   return 0xFF000000u | (ch(16) << 16) | (ch(8) << 8) | ch(0);
 }
 uint32_t alphaOf(uint32_t c, int a) { return (static_cast<uint32_t>(a) << 24) | (c & 0xFFFFFFu); }
+void softShadow(CmdList &v, float x, float y, float w, float h, float rad) {
+  for (int i = 4; i >= 1; --i)
+    dRect(v, x - static_cast<float>(i) * 3.0f, y - static_cast<float>(i) * 3.0f + 7.0f, w + static_cast<float>(i) * 6.0f,
+          h + static_cast<float>(i) * 6.0f, rad + static_cast<float>(i) * 3.0f, 0x12000000u);
+}
 void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
-  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 14.0f), bg);
+  const float rad = std::min(r.h / 2, 16.0f);
+  dRect(v, r.x, r.y + 3, r.w, r.h, rad, 0x55000000u);                           // drop shadow
+  dRect(v, r.x, r.y, r.w, r.h, rad, bg);
+  dRect(v, r.x + 2, r.y + 2, r.w - 4, r.h * 0.42f, rad * 0.8f, 0x1EFFFFFFu);     // soft gloss on the top half
+  dText(v, r.x + r.w / 2 + 1, r.y + r.h / 2 + size * 0.35f + 1, size, 0x66000000u, label, -2.0f);
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, 0xFFFFFFFFu, label, -2.0f);
 }
 
@@ -992,6 +1001,7 @@ void render() {
   }
   if (g_enabled.load() && g_panel) {
     const Lay l = layout(W, H);
+    softShadow(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16);
     dRect(v, l.panel.x - 2, l.panel.y - 2, l.panel.w + 4, l.panel.h + 4, 18, 0xFFF472B6u);
     dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16, 0xF8FFF6FBu);
     dRect(v, l.panel.x, l.panel.y, l.panel.w, 40, 16, 0xFFFBCFE8u);

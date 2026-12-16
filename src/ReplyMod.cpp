@@ -434,6 +434,7 @@ void dCircle(CmdList &v, float x, float y, float r, uint32_t col) {
   v.push_back(std::move(c));
 }
 void dText(CmdList &v, float x, float y, float size, uint32_t col, const std::string &t, float align = 0.0f) {
+  if (t.empty()) return;
   DrawCmd c;
   c.type = DrawType::Text;
   c.x = x; c.y = y; c.size = size; c.color = col; c.text = t; c.w = align;
@@ -443,8 +444,17 @@ struct Rect {
   float x = 0, y = 0, w = 0, h = 0;
   bool has(float px, float py) const { return px >= x && px <= x + w && py >= y && py <= y + h; }
 };
-void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 16) {
-  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 16.0f), bg);
+void softShadow(CmdList &v, float x, float y, float w, float h, float rad) {
+  for (int i = 4; i >= 1; --i)
+    dRect(v, x - static_cast<float>(i) * 3.0f, y - static_cast<float>(i) * 3.0f + 7.0f, w + static_cast<float>(i) * 6.0f,
+          h + static_cast<float>(i) * 6.0f, rad + static_cast<float>(i) * 3.0f, 0x12000000u);
+}
+void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
+  const float rad = std::min(r.h / 2, 16.0f);
+  dRect(v, r.x, r.y + 3, r.w, r.h, rad, 0x55000000u);                           // drop shadow
+  dRect(v, r.x, r.y, r.w, r.h, rad, bg);
+  dRect(v, r.x + 2, r.y + 2, r.w - 4, r.h * 0.42f, rad * 0.8f, 0x1EFFFFFFu);     // soft gloss on the top half
+  dText(v, r.x + r.w / 2 + 1, r.y + r.h / 2 + size * 0.35f + 1, size, 0x66000000u, label, -2.0f);
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, 0xFFFFFFFFu, label, -2.0f);
 }
 // Cuts text to what fits in `px` pixels (about 0.52 of the font size per character); adds ".." when cut.
@@ -489,8 +499,11 @@ void draw() {
       status = g_status; seen = g_seen; idea = g_idea; copied = g_copied;
       for (int i = 0; i < 3; ++i) rep[i] = g_replies[i];
     }
+    softShadow(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 20);
     dRect(v, l.panel.x - 3, l.panel.y - 3, l.panel.w + 6, l.panel.h + 6, 22, 0xFF3FB8AFu);
     dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 20, 0xF0101820u);
+    dRect(v, l.panel.x, l.panel.y, l.panel.w, 46, 20, 0xFF16424Cu);
+    dRect(v, l.panel.x, l.panel.y + 24, l.panel.w, 22, 0, 0xFF16424Cu);
     dText(v, l.panel.x + 16, l.panel.y + 34, 24, 0xFFFFFFFFu, "Reply Helper");
     button(v, l.close, 0xFFE5484Du, "Close", 15);
     const bool busy = g_busy.load();

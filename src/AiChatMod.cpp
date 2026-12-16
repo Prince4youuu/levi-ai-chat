@@ -2391,7 +2391,10 @@ std::string tailFit(const std::string &text, size_t fit) {
 }
 
 void drawButton(CmdList &v, const Rect &r, uint32_t bg, uint32_t fg, const std::string &label, float size) {
-  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 16.0f), fadeColor(bg, 0.45f + 0.55f * gUiAlpha));
+  const float rad = std::min(r.h / 2, 16.0f);
+  dRect(v, r.x, r.y + 2, r.w, r.h, rad, fadeColor(0x66000000u, 0.45f + 0.55f * gUiAlpha));
+  dRect(v, r.x, r.y, r.w, r.h, rad, fadeColor(bg, 0.45f + 0.55f * gUiAlpha));
+  dRect(v, r.x + 2, r.y + 2, r.w - 4, r.h * 0.46f, rad * 0.8f, fadeColor(0x1EFFFFFFu, 0.45f + 0.55f * gUiAlpha));
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, fg, label, -2.0f);
 }
 

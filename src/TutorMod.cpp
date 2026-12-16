@@ -425,6 +425,7 @@ void dCircle(CmdList &v, float x, float y, float r, uint32_t col) {
   v.push_back(std::move(c));
 }
 void dText(CmdList &v, float x, float y, float size, uint32_t col, const std::string &t, float align = 0.0f) {
+  if (t.empty()) return;
   DrawCmd c;
   c.type = DrawType::Text;
   c.x = x; c.y = y; c.size = size; c.color = col; c.text = t; c.w = align;
@@ -434,8 +435,17 @@ struct Rect {
   float x = 0, y = 0, w = 0, h = 0;
   bool has(float px, float py) const { return px >= x && px <= x + w && py >= y && py <= y + h; }
 };
-void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 16) {
-  dRect(v, r.x, r.y, r.w, r.h, std::min(r.h / 2, 16.0f), bg);
+void softShadow(CmdList &v, float x, float y, float w, float h, float rad) {
+  for (int i = 4; i >= 1; --i)
+    dRect(v, x - static_cast<float>(i) * 3.0f, y - static_cast<float>(i) * 3.0f + 7.0f, w + static_cast<float>(i) * 6.0f,
+          h + static_cast<float>(i) * 6.0f, rad + static_cast<float>(i) * 3.0f, 0x12000000u);
+}
+void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
+  const float rad = std::min(r.h / 2, 16.0f);
+  dRect(v, r.x, r.y + 3, r.w, r.h, rad, 0x55000000u);                           // drop shadow
+  dRect(v, r.x, r.y, r.w, r.h, rad, bg);
+  dRect(v, r.x + 2, r.y + 2, r.w - 4, r.h * 0.42f, rad * 0.8f, 0x1EFFFFFFu);     // soft gloss on the top half
+  dText(v, r.x + r.w / 2 + 1, r.y + r.h / 2 + size * 0.35f + 1, size, 0x66000000u, label, -2.0f);
   dText(v, r.x + r.w / 2, r.y + r.h / 2 + size * 0.35f, size, 0xFFFFFFFFu, label, -2.0f);
 }
 // Cuts text to what fits in `px` pixels (about 0.52 of the font size per character); adds ".." when cut.
@@ -514,7 +524,7 @@ std::string placeholder() {
   }
 }
 
-void draw() {
+void drawImpl() {
   CmdList v;
   if (g_enabled.load() && g_open.load() && !g_hide.load()) {
     pl::modmenu::HudSurfaceSize sz = pl::modmenu::getHudSurfaceSize();
@@ -530,8 +540,11 @@ void draw() {
       for (int i = 0; i < 4; ++i) qOpt[i] = g_qOpt[i];
     }
     const bool busy = g_busy.load();
+    softShadow(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 20);
     dRect(v, l.panel.x - 3, l.panel.y - 3, l.panel.w + 6, l.panel.h + 6, 22, 0xFFF59E0Bu);
     dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 20, 0xF2141A24u);
+    dRect(v, l.panel.x, l.panel.y, l.panel.w, 46, 20, 0xFF3A2A12u);
+    dRect(v, l.panel.x, l.panel.y + 24, l.panel.w, 22, 0, 0xFF3A2A12u);
     dText(v, l.panel.x + 16, l.panel.y + 36, 24, 0xFFFFFFFFu, "English Tutor");
     if (total > 0) dText(v, l.panel.x + 200, l.panel.y + 36, 15, 0xFFFCD34Du, "Quiz score: " + std::to_string(score) + "/" + std::to_string(total));
     button(v, l.close, 0xFFE5484Du, "Close", 15);
@@ -593,6 +606,10 @@ void draw() {
       }
   }
   pl::modmenu::submitDrawCommands(kModuleId, v);
+}
+
+void draw() {
+  try { drawImpl(); } catch (...) { pl::modmenu::submitDrawCommands(kModuleId, {}); }
 }
 
 void setStatus(const std::string &s) {
@@ -844,11 +861,10 @@ const char *kIconSvg =
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'>"
     "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#fbbf24'/><stop offset='1' stop-color='#f97316'/></linearGradient></defs>"
     "<rect width='128' height='128' rx='28' fill='url(#g)'/>"
-    "<path d='M24 38 Q44 30 64 40 Q84 30 104 38 L104 92 Q84 84 64 94 Q44 84 24 92Z' fill='#fff'/>"
-    "<path d='M64 40 L64 94' stroke='#f97316' stroke-width='4'/>"
-    "<text x='34' y='76' font-size='30' font-weight='bold' fill='#f97316' font-family='sans-serif'>A</text>"
-    "<text x='72' y='76' font-size='30' font-weight='bold' fill='#f59e0b' font-family='sans-serif'>a</text>"
-    "<path d='M96 16 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3z' fill='#fff'/></svg>";
+    "<path d='M24 38 L64 44 L64 98 L24 92Z' fill='#fff'/><path d='M104 38 L64 44 L64 98 L104 92Z' fill='#fff' opacity='.92'/>"
+    "<rect x='32' y='56' width='24' height='5' rx='2.5' fill='#f59e0b'/><rect x='32' y='68' width='24' height='5' rx='2.5' fill='#f59e0b'/><rect x='32' y='80' width='24' height='5' rx='2.5' fill='#f59e0b'/>"
+    "<rect x='72' y='56' width='24' height='5' rx='2.5' fill='#f59e0b'/><rect x='72' y='68' width='24' height='5' rx='2.5' fill='#f59e0b'/><rect x='72' y='80' width='24' height='5' rx='2.5' fill='#f59e0b'/>"
+    "<path d='M96 14 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3z' fill='#fff'/></svg>";
 
 } // namespace
 
