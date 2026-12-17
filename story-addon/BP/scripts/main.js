@@ -86,17 +86,11 @@ function music(p, track) {
 
 // ---------------------------------------------------------------- intro cutscene
 function playIntro(p) {
-  const a = anchor();
-  const cam = (x, y, z, fx, fy, fz) => {
-    try {
-      p.runCommand("camera @s clear");
-      p.runCommand(`camera @s set minecraft:free ease 2 in_out_sine pos ${x} ${y} ${z} facing ${fx} ${fy} ${fz}`);
-    } catch (e) {}
-  };
-  cam(a.x - 6, a.y + 8, a.z - 6, a.x, a.y + 1, a.z);
-  system.runTimeout(() => { if (p.isValid()) cam(a.x + 8, a.y + 6, a.z - 2, a.x, a.y + 1, a.z); }, 240);
-  system.runTimeout(() => { if (p.isValid()) cam(a.x, a.y + 4, a.z + 8, a.x, a.y + 1, a.z); }, 480);
-  system.runTimeout(() => { if (p.isValid()) { try { p.runCommand("camera @s clear"); } catch (e) {} } }, 700);
+  // No camera commands: they need Cheats and can leave the view stuck. Blindness and slowness are plain effects.
+  try {
+    p.addEffect("minecraft:blindness", 60, { amplifier: 0, showParticles: false });
+    p.addEffect("minecraft:slowness", 680, { amplifier: 10, showParticles: false });
+  } catch (e) {}
 
   const frames = [
     { t: 40, a: "A quiet village." },
@@ -128,7 +122,12 @@ function playIntro(p) {
       }
     }, beat);
   }
-  system.runTimeout(() => { if (p.isValid()) p.sendMessage("§7Stand in each biome to find its challenge."); }, 720);
+  system.runTimeout(() => {
+    if (!p.isValid()) return;
+    try { p.removeEffect("minecraft:slowness"); } catch (e) {}
+    p.onScreenDisplay.setTitle(" ", { subtitle: " ", fadeInDuration: 0, stayDuration: 1, fadeOutDuration: 0 });
+    p.sendMessage("§7Stand in each biome to find its challenge.");
+  }, 720);
 }
 
 // ---------------------------------------------------------------- spawn
