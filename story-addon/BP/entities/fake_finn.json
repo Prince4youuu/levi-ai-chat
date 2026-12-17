@@ -2,7 +2,7 @@
   "format_version": "1.20.0",
   "minecraft:entity": {
     "description": {
-      "identifier": "cursed:fake_kabir",
+      "identifier": "cursed:fake_finn",
       "is_spawnable": false,
       "is_summonable": true,
       "is_experimental": false

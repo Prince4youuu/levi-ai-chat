@@ -2,12 +2,12 @@
   "format_version": "1.10.0",
   "minecraft:client_entity": {
     "description": {
-      "identifier": "cursed:fake_sana",
+      "identifier": "cursed:fake_ash",
       "materials": {
         "default": "entity_alphatest"
       },
       "textures": {
-        "default": "textures/entity/cursed/sana"
+        "default": "textures/entity/cursed/ash"
       },
       "geometry": {
         "default": "geometry.cursed_humanoid"
