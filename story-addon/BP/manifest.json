@@ -3,15 +3,44 @@
   "header": {
     "name": "The Cursed Soul - Behavior",
     "description": "Story addon: fake players, biome challenges, shrine search, the cursed soul",
-    "uuid": "6f1d1f3a-2b7c-4c1e-9a3f-1d2e3c4b5a60",
-    "version": [1, 0, 0],
-    "min_engine_version": [1, 26, 71]
+    "uuid": "e01e0d2b-d73b-4a67-929d-359afc398566",
+    "version": [
+      4,
+      5,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      71
+    ]
   },
   "modules": [
-    { "type": "data", "uuid": "0b8c7e5a-3f4d-4a2e-8c1b-7e6d5c4b3a21", "version": [1, 0, 0] },
-    { "type": "script", "language": "javascript", "uuid": "9e2a4c6b-1d3f-4e5a-b7c8-2f1e0d9c8b7a", "entry": "scripts/main.js", "version": [1, 0, 0] }
+    {
+      "type": "data",
+      "uuid": "f8721097-6981-4060-a099-24179d93a20e",
+      "version": [
+        4,
+        5,
+        0
+      ]
+    },
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "1812a5ca-77f4-49f6-8ff7-c5a7ffd4eb93",
+      "entry": "scripts/main.js",
+      "version": [
+        4,
+        5,
+        0
+      ]
+    }
   ],
   "dependencies": [
-    { "module_name": "@minecraft/server", "version": "2.9.0" }
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.9.0"
+    }
   ]
 }
