@@ -133,6 +133,8 @@ function playIntro(p) {
 // ---------------------------------------------------------------- spawn
 world.afterEvents.playerSpawn.subscribe((ev) => {
   const p = ev.player;
+  // Clear any camera left over from an older version of this addon (needs Cheats ON to work).
+  try { p.runCommand("camera @s clear"); } catch (e) {}
   if (!ev.initialSpawn) {
     if (p.hasTag("in_ritual")) soulWins(p);
     else { CHALLENGE.delete(p.id); }
