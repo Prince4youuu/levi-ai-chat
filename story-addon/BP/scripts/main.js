@@ -68,6 +68,15 @@ function music(p, track) {
 
 // ---------------------------------------------------------------- intro
 function playIntro(p) {
+  const a = anchor();
+  const cam = (x, y, z, fx, fy, fz) => {
+    try { p.runCommand(`camera @s set minecraft:free ease 2 in_out_sine pos ${x} ${y} ${z} facing ${fx} ${fy} ${fz}`); } catch (e) { console.warn("camera: " + e); }
+  };
+  try { p.runCommand("camera @s fade time 0.5 1 0.5 color 0 0 0"); } catch (e) {}
+  cam(a.x - 6, a.y + 8, a.z - 6, a.x, a.y + 1, a.z);
+  system.runTimeout(() => { if (p.isValid()) cam(a.x + 8, a.y + 6, a.z - 2, a.x, a.y + 1, a.z); }, 240);
+  system.runTimeout(() => { if (p.isValid()) cam(a.x, a.y + 4, a.z + 8, a.x, a.y + 1, a.z); }, 480);
+  system.runTimeout(() => { if (p.isValid()) p.runCommand("camera @s clear"); }, 700);
   const frames = [
     { t: 40,  a: "A village. A temple." },
     { t: 170, a: "Inside the temple", b: "something has been sealed for a very long time" },
@@ -111,8 +120,8 @@ world.afterEvents.playerSpawn.subscribe((ev) => {
     return;
   }
   if (!prop("anchor")) prop("anchor", JSON.stringify({ x: Math.floor(p.location.x) + 26, y: Math.floor(p.location.y), z: Math.floor(p.location.z) }));
-  if (!p.hasTag("intro_done")) {
-    p.addTag("intro_done");
+  if (!p.hasTag("intro_v2")) {
+    p.addTag("intro_v2");
     setStage(p, 1);
     playIntro(p);
     spawnNpcs(p);
@@ -150,13 +159,14 @@ system.runInterval(() => {
   }
 }, 40);
 
-world.beforeEvents.chatSend.subscribe((ev) => {
+world.afterEvents.chatSend.subscribe((ev) => {
   const msg = ev.message.toLowerCase();
   const name = NPC_NAMES.find((n) => msg.includes(n.toLowerCase()));
   if (!name) return;
   system.runTimeout(() => {
-    world.sendMessage(`<${name}> ${NPC_LINES[Math.floor(Math.random() * NPC_LINES.length)]}`);
-  }, 40);
+    const line = NPC_LINES[Math.floor(Math.random() * NPC_LINES.length)];
+    world.sendMessage(`§7[${name}] §f${line}`);
+  }, 60);
 });
 
 // ---------------------------------------------------------------- temple: 1 real + 5 fake copies
