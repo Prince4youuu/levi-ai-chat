@@ -5,7 +5,7 @@
     "description": "Story addon: fake players, biome challenges, shrine search, the cursed soul",
     "uuid": "6f1d1f3a-2b7c-4c1e-9a3f-1d2e3c4b5a60",
     "version": [1, 0, 0],
-    "min_engine_version": [1, 26, 70]
+    "min_engine_version": [1, 26, 71]
   },
   "modules": [
     { "type": "data", "uuid": "0b8c7e5a-3f4d-4a2e-8c1b-7e6d5c4b3a21", "version": [1, 0, 0] },
