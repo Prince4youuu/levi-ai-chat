@@ -88,7 +88,10 @@ function music(p, track) {
 function playIntro(p) {
   const a = anchor();
   const cam = (x, y, z, fx, fy, fz) => {
-    try { p.runCommand(`camera @s set minecraft:free ease 2 in_out_sine pos ${x} ${y} ${z} facing ${fx} ${fy} ${fz}`); } catch (e) {}
+    try {
+      p.runCommand("camera @s clear");
+      p.runCommand(`camera @s set minecraft:free ease 2 in_out_sine pos ${x} ${y} ${z} facing ${fx} ${fy} ${fz}`);
+    } catch (e) {}
   };
   cam(a.x - 6, a.y + 8, a.z - 6, a.x, a.y + 1, a.z);
   system.runTimeout(() => { if (p.isValid()) cam(a.x + 8, a.y + 6, a.z - 2, a.x, a.y + 1, a.z); }, 240);
