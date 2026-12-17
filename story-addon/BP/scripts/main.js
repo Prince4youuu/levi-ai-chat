@@ -139,7 +139,7 @@ function spawnNpcs(p) {
     if (dim.getEntities({ tags: [tag] }).length) return;
     const angle = (i / NPC_NAMES.length) * Math.PI * 2;
     try {
-      const npc = p.dimension.spawnEntity("minecraft:villager_v2", {
+      const npc = p.dimension.spawnEntity(`cursed:fake_${name.toLowerCase()}`, {
         x: p.location.x + Math.cos(angle) * 4, y: p.location.y, z: p.location.z + Math.sin(angle) * 4,
       });
       npc.nameTag = name;
