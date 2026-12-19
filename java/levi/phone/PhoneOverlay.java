@@ -732,7 +732,7 @@ public final class PhoneOverlay {
             if (!f.exists()) { toast("Call page missing"); return; }
             showWeb(true);
             applyUa(false);
-            titleTv.setText("Avatar Call");
+            titleTv.setText("Levi Call");
             urlBox.setText("");
             web.loadDataWithBaseURL("https://levi-call.app/", readAll(f), "text/html", "UTF-8", null);
         } catch (Throwable t) { toast("Call error: " + t); }
@@ -803,6 +803,11 @@ public final class PhoneOverlay {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setSupportMultipleWindows(true);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setLoadsImagesAutomatically(true);
+        s.setAllowFileAccess(false);
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
@@ -829,6 +834,20 @@ public final class PhoneOverlay {
             }
             @Override public void onPermissionRequest(final PermissionRequest req) {
                 ui(new Runnable() { @Override public void run() { try { req.grant(req.getResources()); } catch (Throwable ignored) {} } });
+            }
+            @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
+                try {
+                    WebView tmp = new WebView(ctx);
+                    tmp.setWebViewClient(new WebViewClient() {
+                        @Override public boolean shouldOverrideUrlLoading(WebView w, String u) {
+                            if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) web.loadUrl(u);
+                            return true;
+                        }
+                    });
+                    ((WebView.WebViewTransport) msg.obj).setWebView(tmp);
+                    msg.sendToTarget();
+                    return true;
+                } catch (Throwable t) { return false; }
             }
             @Override public void onShowCustomView(View view, CustomViewCallback cb) {
                 if (customView != null) { cb.onCustomViewHidden(); return; }

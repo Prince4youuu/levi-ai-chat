@@ -1,136 +1,316 @@
 <!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>Avatar Call</title>
+<title>Levi Call</title>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:radial-gradient(120% 80% at 50% 0%,#1b2a4a 0%,#0b0f1a 60%);color:#e5e7eb;font:14px/1.3 system-ui,sans-serif}
-#setup,#room{position:absolute;inset:0;padding:14px;overflow:auto}
-h1{font-size:18px;margin:4px 0 2px}p.sub{margin:0 0 12px;color:#94a3b8;font-size:12px}
-label{display:block;font-size:11px;color:#94a3b8;margin:10px 0 4px}
-input{width:100%;padding:10px 12px;border-radius:12px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px;outline:none}
+html,body{margin:0;height:100%;background:radial-gradient(120% 80% at 50% 0%,#1b2a4a 0%,#0b0f1a 60%);color:#e5e7eb;font:13px/1.3 system-ui,sans-serif;overflow:hidden}
+.scr{position:absolute;inset:0;padding:12px;overflow:auto;display:none}
+h1{font-size:17px;margin:4px 0 2px}p.sub{margin:0 0 10px;color:#94a3b8;font-size:11px}
+label{display:block;font-size:11px;color:#94a3b8;margin:9px 0 3px}
+input{width:100%;padding:9px 11px;border-radius:11px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px;outline:none}
 input:focus{border-color:#38bdf8}
-button{border:0;border-radius:12px;padding:11px 14px;font-size:14px;font-weight:600;color:#fff;background:#2563eb}
-button.big{width:100%;margin-top:16px;background:linear-gradient(90deg,#2563eb,#7c3aed)}
-button.red{background:#dc2626}button.gray{background:#334155}
-#err{color:#fca5a5;font-size:12px;margin-top:10px;min-height:16px}
-#bar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
-#code{font-size:12px;color:#94a3b8}
-#grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-.tile{position:relative;border-radius:16px;padding:12px 8px 8px;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.08);text-align:center;transition:.12s}
-.tile img{width:84px;height:84px;image-rendering:pixelated;border-radius:10px;display:block;margin:0 auto 6px;background:#1e293b}
+button{border:0;border-radius:11px;padding:9px 12px;font-size:13px;font-weight:600;color:#fff;background:#2563eb}
+button.big{width:100%;margin-top:14px;padding:11px;background:linear-gradient(90deg,#2563eb,#7c3aed)}
+button.red{background:#dc2626}button.gray{background:#334155}button.grn{background:#16a34a}
+button.sm{padding:6px 10px;font-size:12px}
+#err{color:#fca5a5;font-size:12px;margin-top:8px;min-height:15px}
+.top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.top img{width:36px;height:36px;border-radius:8px;image-rendering:pixelated;background:#1e293b}
+.top .w{flex:1;min-width:0}.top b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top small{color:#94a3b8;font-size:11px}
+#tabs{display:flex;gap:6px;margin-bottom:8px}#tabs button{flex:1;background:#1e293b;padding:8px 4px;font-size:12px}
+#tabs button.on{background:#2563eb}
+.row{display:flex;align-items:center;gap:8px;padding:8px;border-radius:12px;background:rgba(255,255,255,.06);margin-bottom:6px}
+.row img{width:34px;height:34px;border-radius:8px;image-rendering:pixelated;background:#1e293b}
+.row .w{flex:1;min-width:0}.row b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{color:#94a3b8;font-size:11px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#475569;margin-right:5px}.dot.on{background:#4ade80;box-shadow:0 0 6px #4ade80}
+.empty{color:#94a3b8;text-align:center;margin:22px 8px;font-size:12px}
+#grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:6px}
+.tile{position:relative;border-radius:16px;padding:8px 6px 6px;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.08);text-align:center;transition:.12s}
+.tile img{height:104px;width:auto;max-width:100%;image-rendering:pixelated;display:block;margin:0 auto 4px}
 .tile .n{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile.talk{border-color:#4ade80;background:rgba(74,222,128,.14);box-shadow:0 0 18px rgba(74,222,128,.45)}
+.tile.talk{border-color:#4ade80;background:rgba(74,222,128,.15);box-shadow:0 0 18px rgba(74,222,128,.5)}
 .tile.talk img{animation:bob .38s ease-in-out infinite}
 .tile.muted .n:after{content:" (muted)";color:#f87171}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
-.lvl{height:4px;border-radius:2px;background:#1e293b;margin-top:6px;overflow:hidden}.lvl i{display:block;height:100%;width:0;background:#4ade80}
-#ctl{display:flex;gap:8px;margin-top:14px}#ctl button{flex:1}
-#st{font-size:11px;color:#94a3b8;margin-top:10px;text-align:center}
+.lvl{height:4px;border-radius:2px;background:#1e293b;margin-top:5px;overflow:hidden}.lvl i{display:block;height:100%;width:0;background:#4ade80}
+#ctl{display:flex;gap:6px;margin-top:10px}#ctl button{flex:1}
+#st{font-size:11px;color:#94a3b8;margin-top:8px;text-align:center}
+#ring{position:absolute;left:10px;right:10px;top:10px;z-index:9;display:none;padding:12px;border-radius:16px;background:#111827;border:2px solid #4ade80;box-shadow:0 8px 30px #000a}
+#ring .b{display:flex;gap:8px;margin-top:10px}#ring .b button{flex:1}
+#inv{position:absolute;inset:0;z-index:8;background:#0b0f1add;padding:12px;display:none;overflow:auto}
+#toast{position:absolute;left:12px;right:12px;bottom:10px;z-index:10;text-align:center;font-size:12px;background:#1f2937;border-radius:10px;padding:8px;display:none}
 </style></head><body>
-<div id="setup">
-  <h1>Avatar Call</h1>
-  <p class="sub">Voice room. Friends see your Minecraft head, never your face. No camera is used.</p>
-  <label>Minecraft name (for your skin head)</label><input id="name" maxlength="16" autocomplete="off" placeholder="Steve">
-  <label>Room code (friends type the same code)</label><input id="roomc" maxlength="20" autocomplete="off" placeholder="smp123">
-  <button class="big" id="join">Join call</button>
+
+<div id="login" class="scr">
+  <h1>Levi Call</h1>
+  <p class="sub">Make your Levi ID once. Friends add you by this ID and call you in-game. They see your Minecraft skin, never your face. No camera used.</p>
+  <label>Levi ID (letters, numbers, _ ; 3-16)</label><input id="lid" maxlength="16" autocomplete="off" autocapitalize="none" placeholder="prince4you">
+  <label>Minecraft name (for your skin)</label><input id="lmc" maxlength="16" autocomplete="off" placeholder="same as in game">
+  <button class="big" id="lgo">Login / Create ID</button>
   <div id="err"></div>
 </div>
-<div id="room" style="display:none">
-  <div id="bar"><div><b id="rt">Room</b><div id="code"></div></div><button class="red" id="leave">Leave</button></div>
+
+<div id="main" class="scr">
+  <div class="top"><img id="me"><div class="w"><b id="mn"></b><small id="mi"></small></div><button class="gray sm" id="lo">Logout</button></div>
+  <div id="tabs"><button data-t="f" class="on">Friends</button><button data-t="r" id="tr">Requests</button><button data-t="a">Add</button></div>
+  <div id="tab"></div>
+</div>
+
+<div id="call" class="scr">
+  <div class="top"><div class="w"><b>In call</b><small id="cs"></small></div><button class="gray sm" id="cinv">+ Invite</button></div>
   <div id="grid"></div>
-  <div id="ctl"><button class="gray" id="mute">Mute</button></div>
+  <div id="ctl"><button class="gray" id="mute">Mute</button><button class="red" id="leave">Leave</button></div>
   <div id="st"></div>
 </div>
+
+<div id="inv"><b>Invite a friend</b><div id="il" style="margin-top:8px"></div><button class="gray big" id="ic">Close</button></div>
+<div id="ring"><b id="rt"></b><div class="b"><button class="grn" id="ra">Accept</button><button class="red" id="rd">Decline</button></div></div>
+<div id="toast"></div>
+
 <script>
 var $=function(i){return document.getElementById(i)};
-var me={name:'',room:'',id:'',peer:null,stream:null},isHost=false,roster={},conns={},calls={},tiles={},ac=null,raf=0,muted=false;
-try{var s=JSON.parse(localStorage.getItem('lc')||'{}');$('name').value=s.n||'';$('roomc').value=s.r||'';}catch(e){}
+var S={id:'',mc:'',friends:{},reqs:{},out:[]};
+try{var j=JSON.parse(localStorage.getItem('lv2')||'null');if(j&&j.id)S=j}catch(e){}
+var P=null,dconn={},online={},sess=null,stream=null,calls={},tiles={},ring=null,ringT=0,tab='f',muted=false,ac=null,raf=0,tries=0,hb=0;
+function save(){try{localStorage.setItem('lv2',JSON.stringify(S))}catch(e){}}
+function skinH(n){return 'https://mc-heads.net/avatar/'+encodeURIComponent(n||'MHF_Steve')+'/64'}
+function skinB(n){return 'https://mc-heads.net/body/'+encodeURIComponent(n||'MHF_Steve')+'/128'}
+function fb(im,u){im.onerror=function(){im.onerror=null;im.src=u('MHF_Steve')}}
+function show(s){['login','main','call'].forEach(function(x){$(x).style.display=x===s?'block':'none'})}
+function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(function(){t.style.display='none'},2600)}
 function err(m){$('err').textContent=m||''}
-function st(m){$('st').textContent=m||''}
-function skin(n){return 'https://mc-heads.net/avatar/'+encodeURIComponent(n||'MHF_Steve')+'/96'}
-function addTile(id,name,self){
-  if(tiles[id]){tiles[id].n.textContent=name;return}
+function clean(s){return (s||'').trim().toLowerCase().replace(/[^a-z0-9_]/g,'')}
+function nowrap(){return 0}
+
+/* ---------- login / peer ---------- */
+if(S.id){$('lid').value=S.id;$('lmc').value=S.mc}
+$('lgo').onclick=function(){
+  var id=clean($('lid').value),mc=($('lmc').value||'').replace(/[^A-Za-z0-9_]/g,'')||id;
+  if(id.length<3){err('Levi ID must be 3-16 letters/numbers');return}
+  if(S.id!==id){S={id:id,mc:mc,friends:{},reqs:{},out:[]}}else S.mc=mc;
+  save();err('Connecting...');tries=0;startPeer();
+};
+function startPeer(){
+  try{if(P)P.destroy()}catch(e){}
+  P=new Peer('lv-'+S.id);
+  P.on('open',function(){err('');enterMain();startBeat()});
+  P.on('connection',wire);
+  P.on('call',onCall);
+  P.on('disconnected',function(){try{P.reconnect()}catch(e){}});
+  P.on('error',function(e){
+    if(e.type==='unavailable-id'){
+      if(tries++<4){err('ID busy, retrying... ('+tries+')');setTimeout(startPeer,3500)}
+      else err('This Levi ID is already taken (or logged in on another device). Try another ID.');
+    }else if(e.type==='peer-unavailable'){
+      for(var f in dconn){if(!dconn[f].open){try{dconn[f].close()}catch(x){}delete dconn[f];online[f]=0}}
+      render();
+    }else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error'){err('No internet / server problem: '+e.type)}
+  });
+}
+function enterMain(){
+  show(sess?'call':'main');
+  $('me').src=skinH(S.mc);fb($('me'),skinH);$('mn').textContent=S.mc;$('mi').textContent='Levi ID: '+S.id;render();
+}
+$('lo').onclick=function(){try{if(P)P.destroy()}catch(e){}P=null;clearInterval(hb);S.id='';S.friends={};S.reqs={};S.out=[];save();dconn={};online={};show('login')};
+
+/* ---------- data connections ---------- */
+function fidOf(c){return c.peer.replace(/^lv-/,'')}
+function hello(c){try{c.send({t:'hi',mc:S.mc})}catch(e){}}
+function wire(c){
+  var f=fidOf(c);
+  c.on('open',function(){dconn[f]=c;hello(c);var q=c._q||[];c._q=[];q.forEach(function(cb){try{cb(c)}catch(e){}})});
+  c.on('data',function(d){dconn[f]=c;onData(c,d)});
+  c.on('close',function(){if(dconn[f]===c){delete dconn[f];online[f]=0;render()}});
+  c.on('error',function(){});
+}
+function withConn(f,cb){
+  var c=dconn[f];
+  if(c&&c.open){cb(c);return}
+  if(c){c._q=(c._q||[]);c._q.push(cb);return}
+  if(!P)return;
+  c=P.connect('lv-'+f,{reliable:true});c._q=[cb];dconn[f]=c;wire(c);
+}
+function startBeat(){
+  clearInterval(hb);
+  var run=function(){
+    Object.keys(S.friends).forEach(function(f){withConn(f,function(){})});
+    S.out.forEach(function(f){withConn(f,function(c){c.send({t:'req',mc:S.mc})})});
+  };
+  run();hb=setInterval(run,9000);
+}
+function onData(c,d){
+  if(!d)return;var f=fidOf(c);
+  if(d.t==='hi'){online[f]=1;if(S.friends[f]&&d.mc&&S.friends[f]!==d.mc){S.friends[f]=d.mc;save()}if(!c._hs){c._hs=1;hello(c)}render()}
+  else if(d.t==='req'){
+    if(S.friends[f]){c.send({t:'acc',mc:S.mc})}
+    else if(S.out.indexOf(f)>=0){addFriend(f,d.mc);c.send({t:'acc',mc:S.mc})}
+    else{S.reqs[f]=d.mc||f;save();render();toast('Friend request from '+f)}
+  }
+  else if(d.t==='acc'){addFriend(f,d.mc);toast(f+' accepted your request')}
+  else if(d.t==='inv'){
+    if(sess){if(sess.id!==d.sid)try{c.send({t:'busy'})}catch(e){}return}
+    if(!S.friends[f]){try{c.send({t:'busy'})}catch(e){}return}
+    ringShow(f,d)
+  }
+  else if(d.t==='busy'){toast(f+' is busy / not available')}
+  else if(d.t==='no'){toast(f+' declined')}
+  else if(d.t==='in'){if(sess&&sess.id===d.sid){sess.m[f]=d.mc||f;addTile(f);cstat()}}
+  else if(d.t==='bye'){if(sess&&sess.m[f]!==undefined)dropMember(f)}
+}
+function addFriend(f,mc){S.friends[f]=mc||f;S.out=S.out.filter(function(x){return x!==f});delete S.reqs[f];save();render()}
+
+/* ---------- main UI ---------- */
+var tabsEl=$('tabs');
+Array.prototype.forEach.call(tabsEl.children,function(b){b.onclick=function(){tab=b.getAttribute('data-t');render()}});
+function row(f,mc,right,sub){
+  var d=document.createElement('div');d.className='row';
+  var im=document.createElement('img');im.src=skinH(mc);fb(im,skinH);
+  var w=document.createElement('div');w.className='w';
+  var b=document.createElement('b');b.textContent=mc;var s=document.createElement('small');s.innerHTML=sub;
+  w.appendChild(b);w.appendChild(s);d.appendChild(im);d.appendChild(w);
+  (right||[]).forEach(function(x){d.appendChild(x)});return d;
+}
+function btn(txt,cls,fn){var b=document.createElement('button');b.textContent=txt;b.className='sm '+cls;b.onclick=fn;return b}
+function render(){
+  if(!S.id)return;
+  var nr=Object.keys(S.reqs).length;$('tr').textContent='Requests'+(nr?' ('+nr+')':'');
+  Array.prototype.forEach.call(tabsEl.children,function(b){b.className=b.getAttribute('data-t')===tab?'on':''});
+  var t=$('tab');t.innerHTML='';
+  if(tab==='f'){
+    var ids=Object.keys(S.friends).sort(function(a,b){return (online[b]?1:0)-(online[a]?1:0)||a.localeCompare(b)});
+    if(!ids.length){t.innerHTML='<div class="empty">No friends yet.<br>Open the Add tab and type a friend\'s Levi ID.</div>';return}
+    ids.forEach(function(f){
+      var on=online[f];
+      t.appendChild(row(f,S.friends[f],[on?btn('Call','grn',function(){startCall(f)}):btn('Offline','gray',function(){toast(f+' is offline - they must open Levi Call')}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})],
+        '<span class="dot '+(on?'on':'')+'"></span>'+f+(on?'':' - offline')));
+    });
+  }else if(tab==='r'){
+    var rs=Object.keys(S.reqs);
+    if(!rs.length&&!S.out.length){t.innerHTML='<div class="empty">No requests.</div>';return}
+    rs.forEach(function(f){
+      t.appendChild(row(f,S.reqs[f],[btn('Accept','grn',function(){addFriend(f,S.reqs[f]);withConn(f,function(c){c.send({t:'acc',mc:S.mc})})}),btn('X','gray',function(){delete S.reqs[f];save();render()})],'wants to be your friend'));
+    });
+    S.out.forEach(function(f){t.appendChild(row(f,f,[btn('Cancel','gray',function(){S.out=S.out.filter(function(x){return x!==f});save();render()})],'sent - waiting (they must be online)'))});
+  }else{
+    t.innerHTML='<label>Friend\'s Levi ID</label><input id="fi" maxlength="16" autocomplete="off" autocapitalize="none" placeholder="their id"><button class="big" id="fa">Send friend request</button><div class="empty">Your Levi ID: <b>'+S.id+'</b><br>Share it with friends so they can add you.<br>Requests arrive when the other person has Levi Call open.</div>';
+    $('fa').onclick=function(){
+      var f=clean($('fi').value);
+      if(f.length<3){toast('Type a valid ID');return}
+      if(f===S.id){toast('That is your own ID');return}
+      if(S.friends[f]){toast('Already your friend');return}
+      if(S.out.indexOf(f)<0)S.out.push(f);save();
+      withConn(f,function(c){c.send({t:'req',mc:S.mc})});
+      toast('Request sent to '+f);tab='r';render();
+    };
+  }
+}
+
+/* ---------- calling ---------- */
+function mic(){
+  if(stream)return Promise.resolve(stream);
+  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false}).then(function(s){stream=s;muted=false;$('mute').textContent='Mute';return s});
+}
+function micErr(e){toast('Microphone blocked - allow Microphone for Minecraft/Levi in Android settings ('+(e&&e.name)+')')}
+function rnd(){return Math.random().toString(36).slice(2,10)}
+function startCall(f){
+  mic().then(function(){
+    if(!sess){sess={id:rnd(),m:{}};sess.m[S.id]=S.mc;openCallScreen()}
+    inviteTo(f);
+  }).catch(micErr);
+}
+function inviteTo(f){
+  withConn(f,function(c){c.send({t:'inv',sid:sess.id,m:sess.m,mc:S.mc})});
+  toast('Calling '+f+'...');
+}
+function ringShow(f,d){
+  ring={f:f,d:d};$('rt').textContent=(S.friends[f]||f)+' is calling you';$('ring').style.display='block';
+  clearTimeout(ringT);ringT=setTimeout(function(){declineRing(true)},30000);
+}
+function ringHide(){$('ring').style.display='none';clearTimeout(ringT);ring=null}
+function declineRing(quiet){var r=ring;ringHide();if(r&&!quiet)withConn(r.f,function(c){c.send({t:'no'})})}
+$('rd').onclick=function(){declineRing(false)};
+$('ra').onclick=function(){
+  var r=ring;if(!r)return;ringHide();
+  mic().then(function(){
+    sess={id:r.d.sid,m:{}};for(var k in r.d.m)sess.m[k]=r.d.m[k];sess.m[S.id]=S.mc;
+    openCallScreen();
+    Object.keys(sess.m).forEach(function(id){
+      if(id===S.id)return;
+      withConn(id,function(c){c.send({t:'in',sid:sess.id,mc:S.mc})});
+      callPeer(id);
+    });
+  }).catch(micErr);
+};
+function openCallScreen(){
+  show('call');
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.resume)ac.resume()}catch(e){}
+  $('grid').innerHTML='';tiles={};
+  Object.keys(sess.m).forEach(function(id){addTile(id)});
+  watch(S.id,stream);cancelAnimationFrame(raf);loop();cstat();
+}
+function cstat(){var n=Object.keys(sess.m).length;$('cs').textContent=n+' in call';$('st').textContent=n<2?'Waiting for friend to join...':''}
+function addTile(id){
+  if(tiles[id])return;
+  var name=sess.m[id]||id;
   var d=document.createElement('div');d.className='tile';
-  var im=document.createElement('img');im.src=skin(name);im.onerror=function(){im.onerror=null;im.src=skin('MHF_Steve')};
-  var n=document.createElement('div');n.className='n';n.textContent=name+(self?' (you)':'');
+  var im=document.createElement('img');im.src=skinB(name);fb(im,skinB);
+  var n=document.createElement('div');n.className='n';n.textContent=name+(id===S.id?' (you)':'');
   var l=document.createElement('div');l.className='lvl';var li=document.createElement('i');l.appendChild(li);
   d.appendChild(im);d.appendChild(n);d.appendChild(l);$('grid').appendChild(d);
-  tiles[id]={el:d,n:n,bar:li,an:null,data:null};
+  tiles[id]={el:d,bar:li,an:null,data:null};
 }
-function watch(id,stream){
-  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();var src=ac.createMediaStreamSource(stream);var an=ac.createAnalyser();an.fftSize=512;src.connect(an);
+function watch(id,s){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();var src=ac.createMediaStreamSource(s);var an=ac.createAnalyser();an.fftSize=512;src.connect(an);
   if(tiles[id]){tiles[id].an=an;tiles[id].data=new Uint8Array(an.fftSize)}}catch(e){}
 }
 function loop(){
   for(var id in tiles){var t=tiles[id];if(!t.an)continue;t.an.getByteTimeDomainData(t.data);var s=0;for(var i=0;i<t.data.length;i++){var v=(t.data[i]-128)/128;s+=v*v}
-    var r=Math.sqrt(s/t.data.length);var on=r>0.035&&!(id===me.id&&muted);t.el.classList.toggle('talk',on);t.bar.style.width=Math.min(100,r*500)+'%'}
+    var r=Math.sqrt(s/t.data.length);var on=r>0.035&&!(id===S.id&&muted);t.el.classList.toggle('talk',on);t.bar.style.width=Math.min(100,r*500)+'%'}
   raf=requestAnimationFrame(loop);
 }
-function attach(id,stream){
-  var a=new Audio();a.srcObject=stream;a.autoplay=true;a.play&&a.play().catch(function(){});calls[id]=calls[id]||{};calls[id].audio=a;watch(id,stream);
-}
-function removePeer(id){
-  if(tiles[id]){tiles[id].el.remove();delete tiles[id]}
-  if(calls[id]){try{calls[id].call&&calls[id].call.close()}catch(e){};try{calls[id].audio&&(calls[id].audio.srcObject=null)}catch(e){};delete calls[id]}
+function attach(id,rs){
+  if(!sess)return;if(!sess.m[id])sess.m[id]=(S.friends[id]||id);addTile(id);
+  var a=new Audio();a.srcObject=rs;a.autoplay=true;try{a.play()}catch(e){}
+  calls[id]=calls[id]||{};calls[id].audio=a;watch(id,rs);cstat();
 }
 function callPeer(id){
-  if(calls[id]&&calls[id].call)return;
-  var c=me.peer.call(id,me.stream);calls[id]=calls[id]||{};calls[id].call=c;
-  c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){removePeer(id)});c.on('error',function(){});
+  var c=P.call('lv-'+id,stream);calls[id]={call:c};
+  c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
 }
-function applyRoster(list){
-  roster=list;
-  for(var id in list){if(id===me.id)continue;addTile(id,list[id],false);if(me.id>id)callPeer(id)}
-  for(var t in tiles){if(t!==me.id&&!(t in list))removePeer(t)}
-  st(Object.keys(list).length+' in room');
+function onCall(c){
+  if(!sess||!stream){try{c.close()}catch(e){}return}
+  var id=fidOf(c);c.answer(stream);calls[id]={call:c};
+  c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
 }
-function broadcast(){for(var id in conns){try{conns[id].send({t:'roster',list:roster})}catch(e){}}applyRoster(roster)}
-function common(p){
-  p.on('call',function(c){c.answer(me.stream);calls[c.peer]=calls[c.peer]||{};calls[c.peer].call=c;
-    c.on('stream',function(rs){if(!tiles[c.peer])addTile(c.peer,roster[c.peer]||'player',false);attach(c.peer,rs)});c.on('close',function(){removePeer(c.peer)})});
-  p.on('disconnected',function(){try{p.reconnect()}catch(e){}});
+function dropMember(id){
+  if(tiles[id]){tiles[id].el.remove();delete tiles[id]}
+  if(calls[id]){try{calls[id].call&&calls[id].call.close()}catch(e){}try{calls[id].audio&&(calls[id].audio.srcObject=null)}catch(e){}delete calls[id]}
+  if(sess){delete sess.m[id];cstat()}
 }
-function enter(){
-  $('setup').style.display='none';$('room').style.display='block';$('rt').textContent='Room: '+me.room;$('code').textContent='Friends join with this code';
-  addTile(me.id,me.name,true);watch(me.id,me.stream);cancelAnimationFrame(raf);loop();
-}
-function becomeHost(hostId){
-  var p=new Peer(hostId);
-  p.on('open',function(id){me.peer=p;me.id=id;isHost=true;roster={};roster[id]=me.name;common(p);enter();applyRoster(roster);
-    p.on('connection',function(c){
-      c.on('data',function(d){if(d&&d.t==='hello'){roster[d.id]=d.name;conns[d.id]=c;broadcast()}});
-      c.on('close',function(){for(var k in conns){if(conns[k]===c){delete conns[k];delete roster[k];removePeer(k)}}broadcast()});
-    });
-  });
-  p.on('error',function(e){if(e.type==='unavailable-id'){joinGuest(hostId)}else{err('Connection problem: '+e.type);back()}});
-}
-function joinGuest(hostId){
-  var p=new Peer();
-  p.on('open',function(id){me.peer=p;me.id=id;isHost=false;common(p);enter();
-    var c=p.connect(hostId);
-    c.on('open',function(){c.send({t:'hello',id:id,name:me.name})});
-    c.on('data',function(d){if(d&&d.t==='roster')applyRoster(d.list)});
-    c.on('close',function(){st('Host left the room. Leave and join again.')});
-  });
-  p.on('error',function(e){if(e.type!=='peer-unavailable'){err('Connection problem: '+e.type)}else{err('Room host not found')}});
-}
-function back(){
+function leave(){
+  if(sess){Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){c.send({t:'bye'})})})}
   cancelAnimationFrame(raf);
-  try{me.peer&&me.peer.destroy()}catch(e){}
-  try{me.stream&&me.stream.getTracks().forEach(function(t){t.stop()})}catch(e){}
-  for(var id in tiles){tiles[id].el.remove()}tiles={};calls={};conns={};roster={};me.peer=null;
-  $('room').style.display='none';$('setup').style.display='block';
+  Object.keys(calls).forEach(function(id){try{calls[id].call&&calls[id].call.close()}catch(e){}try{calls[id].audio&&(calls[id].audio.srcObject=null)}catch(e){}});
+  calls={};tiles={};$('grid').innerHTML='';
+  try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null;sess=null;
+  show('main');render();
 }
-$('join').onclick=function(){
-  var n=$('name').value.trim().replace(/[^A-Za-z0-9_]/g,'');var r=$('roomc').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
-  if(!n){err('Type your Minecraft name');return}if(!r){err('Type a room code');return}
-  err('Starting microphone...');me.name=n;me.room=r;try{localStorage.setItem('lc',JSON.stringify({n:n,r:r}))}catch(e){}
-  navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false}).then(function(s){
-    me.stream=s;err('Connecting...');becomeHost('lc-'+r+'-host');
-  }).catch(function(e){err('Microphone blocked. Allow Microphone for this app in Android settings. ('+(e&&e.name)+')')});
+$('leave').onclick=leave;
+$('mute').onclick=function(){muted=!muted;stream&&stream.getAudioTracks().forEach(function(t){t.enabled=!muted});$('mute').textContent=muted?'Unmute':'Mute';if(tiles[S.id])tiles[S.id].el.classList.toggle('muted',muted)};
+$('cinv').onclick=function(){
+  var l=$('il');l.innerHTML='';var any=0;
+  Object.keys(S.friends).forEach(function(f){
+    if(!online[f]||(sess&&sess.m[f]!==undefined))return;any=1;
+    l.appendChild(row(f,S.friends[f],[btn('Invite','grn',function(){inviteTo(f);$('inv').style.display='none'})],f));
+  });
+  if(!any)l.innerHTML='<div class="empty">No online friends to invite.</div>';
+  $('inv').style.display='block';
 };
-$('leave').onclick=back;
-$('mute').onclick=function(){muted=!muted;me.stream.getAudioTracks().forEach(function(t){t.enabled=!muted});$('mute').textContent=muted?'Unmute':'Mute';if(tiles[me.id])tiles[me.id].el.classList.toggle('muted',muted)};
+$('ic').onclick=function(){$('inv').style.display='none'};
+
+if(S.id){err('Connecting as '+S.id+'...');show('login');tries=0;startPeer()}else show('login');
 </script></body></html>
