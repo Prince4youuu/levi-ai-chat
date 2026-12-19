@@ -94,7 +94,7 @@ public final class PhoneOverlay {
     private static LinearLayout homeBox;
     private static FrameLayout homeFrame;
     private static ImageView homeBg;
-    private static ProgressBar bar;
+    private static ProgressBar progBar;
     private static EditText urlBox;
     private static TextView titleTv;
     private static WebView web;
@@ -388,10 +388,10 @@ public final class PhoneOverlay {
         tb.addView(button("*", new View.OnClickListener() { @Override public void onClick(View v) { addCurrent(); } }), wrap(3, 0, 0, 0));
         tb.addView(button("PC", new View.OnClickListener() { @Override public void onClick(View v) { toggleDesktop(); } }), wrap(3, 0, 0, 0));
         col.addView(tb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        bar = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(100);
-        bar.setVisibility(View.INVISIBLE);
-        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(3)));
+        progBar = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
+        progBar.setMax(100);
+        progBar.setVisibility(View.INVISIBLE);
+        col.addView(progBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(3)));
 
         // content: home grid or web page
         content = new FrameLayout(ctx);
@@ -760,7 +760,7 @@ public final class PhoneOverlay {
         showWeb(false);
         titleTv.setText("Virtual Phone");
         urlBox.setText("");
-        if (bar != null) bar.setVisibility(View.INVISIBLE);
+        if (progBar != null) progBar.setVisibility(View.INVISIBLE);
     }
 
     private static void goBack() {
@@ -823,9 +823,9 @@ public final class PhoneOverlay {
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onReceivedTitle(WebView v, String t) { if (webShown && t != null && !t.startsWith("about:")) titleTv.setText(t); }
             @Override public void onProgressChanged(WebView v, int p) {
-                if (bar == null) return;
-                bar.setProgress(p);
-                bar.setVisibility(p < 100 && webShown ? View.VISIBLE : View.INVISIBLE);
+                if (progBar == null) return;
+                progBar.setProgress(p);
+                progBar.setVisibility(p < 100 && webShown ? View.VISIBLE : View.INVISIBLE);
             }
             @Override public void onPermissionRequest(final PermissionRequest req) {
                 ui(new Runnable() { @Override public void run() { try { req.grant(req.getResources()); } catch (Throwable ignored) {} } });
