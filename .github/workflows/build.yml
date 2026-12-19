@@ -17,7 +17,7 @@ jobs:
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           echo "platform=$PLAT build-tools=$BT"
           mkdir -p jout dexout
-          javac --release 8 -cp "$PLAT/android.jar" -d jout java/levi/phone/PhoneBrowser.java
+          javac --release 8 -cp "$PLAT/android.jar" -d jout java/levi/phone/*.java
           "$BT/d8" --lib "$PLAT/android.jar" --output dexout $(find jout -name '*.class')
           python3 tools/embed_dex.py dexout/classes.dex src/phone_dex.h
           ls -l dexout/classes.dex

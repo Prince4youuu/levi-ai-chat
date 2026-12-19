@@ -164,6 +164,7 @@ bool g_sentEmpty = false;
 
 // in-phone browser (a WebView in a Java helper, drawn into an image)
 constexpr int g_bw = 360, g_bh = 580;
+int g_mode = 0;                     // 0 = floating window (real overlay), 1 = HUD phone
 bool g_ext = false;                 // true = apps open outside (split-screen), false = inside the phone
 std::string g_urlBuf;
 bool g_urlFresh = false;
@@ -186,7 +187,7 @@ void saveNotes() {
 void saveState() {
   if (g_dir.empty()) return;
   std::ofstream f(g_dir + "/phone.txt", std::ios::trunc);
-  f << "px=" << g_px << "\npy=" << g_py << "\nsize=" << g_size << "\ntheme=" << g_theme << "\nh24=" << (g_24h ? 1 : 0) << "\next=" << (g_ext ? 1 : 0)
+  f << "px=" << g_px << "\npy=" << g_py << "\nsize=" << g_size << "\ntheme=" << g_theme << "\nh24=" << (g_24h ? 1 : 0) << "\next=" << (g_ext ? 1 : 0) << "\nmode=" << g_mode
     << "\nwins=" << g_wins << "\nlosses=" << g_losses << "\ndraws=" << g_draws << "\n";
   for (int i = 0; i < 4; ++i) f << "c" << i << "=" << g_cnt[i] << "\n";
 }
@@ -204,6 +205,7 @@ void loadState() {
       else if (k == "theme") g_theme = std::clamp(std::atoi(v.c_str()), 0, 4);
       else if (k == "h24") g_24h = v == "1";
       else if (k == "ext") g_ext = v == "1";
+      else if (k == "mode") g_mode = std::clamp(std::atoi(v.c_str()), 0, 1);
       else if (k == "wins") g_wins = std::atoi(v.c_str());
       else if (k == "losses") g_losses = std::atoi(v.c_str());
       else if (k == "draws") g_draws = std::atoi(v.c_str());
@@ -504,7 +506,10 @@ bool launchApp(const Launch &L) {
 struct Jb {
   jclass cls = nullptr;
   jobject buf = nullptr;
-  bool ok = false, started = false;
+  jobject loader = nullptr;
+  jclass ovCls = nullptr;
+  jmethodID oShow = nullptr, oHide = nullptr, oToggle = nullptr, oDestroy = nullptr;
+  bool ok = false, started = false, ovOk = false;
   jmethodID mStart = nullptr, mLoad = nullptr, mBack = nullptr, mFwd = nullptr, mReload = nullptr, mTap = nullptr, mScroll = nullptr,
             mText = nullptr, mDel = nullptr, mEnter = nullptr, mActive = nullptr, mDesktop = nullptr, mFrame = nullptr, mTitle = nullptr,
             mUrl = nullptr, mProg = nullptr, mStatus = nullptr, mBuffer = nullptr, mShutdown = nullptr;
@@ -619,6 +624,7 @@ bool jbLoadDex() {
     jstring jopt = env->NewStringUTF((base + "/opt").c_str());
     jobject loader = env->NewObject(dcl, dctor, jdex, jopt, static_cast<jstring>(nullptr), parent);
     if (!loader) { g_brErr = "Loader: " + takeExc(env); break; }
+    g_jb.loader = env->NewGlobalRef(loader);
     jclass clc = env->FindClass("java/lang/ClassLoader");
     jmethodID lc = clc ? env->GetMethodID(clc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
     clr();
@@ -740,6 +746,55 @@ void pollBrowser() {
   const std::string ex = takeExc(env);
   if (!ex.empty()) g_brErr = ex;
 }
+
+// ------------------------------------------------------------------ floating window (real Android overlay) bridge
+bool overlayEnsure() {
+  if (!g_vm) { g_brErr = "No Java VM"; return false; }
+  if (!g_jb.ok && !jbLoadDex()) return false;
+  if (g_jb.ovOk) return true;
+  EnvScope es;
+  JNIEnv *env = es.env;
+  if (!env || !g_jb.loader) return false;
+  env->PushLocalFrame(16);
+  bool ok = false;
+  auto clr = [&]() { if (env->ExceptionCheck()) env->ExceptionClear(); };
+  do {
+    jclass clc = env->FindClass("java/lang/ClassLoader");
+    jmethodID lc = clc ? env->GetMethodID(clc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
+    clr();
+    if (!lc) break;
+    jobject oc = env->CallObjectMethod(g_jb.loader, lc, env->NewStringUTF("levi.phone.PhoneOverlay"));
+    if (!oc) { g_brErr = "Overlay class: " + takeExc(env); break; }
+    g_jb.ovCls = static_cast<jclass>(env->NewGlobalRef(oc));
+    g_jb.oShow = env->GetStaticMethodID(g_jb.ovCls, "show", "(Ljava/lang/String;)V"); clr();
+    g_jb.oHide = env->GetStaticMethodID(g_jb.ovCls, "hide", "()V"); clr();
+    g_jb.oToggle = env->GetStaticMethodID(g_jb.ovCls, "toggle", "(Ljava/lang/String;)V"); clr();
+    g_jb.oDestroy = env->GetStaticMethodID(g_jb.ovCls, "destroy", "()V"); clr();
+    if (!g_jb.oShow || !g_jb.oHide || !g_jb.oToggle || !g_jb.oDestroy) { g_brErr = "Overlay methods missing"; break; }
+    g_jb.ovOk = true;
+    ok = true;
+  } while (false);
+  env->PopLocalFrame(nullptr);
+  return ok;
+}
+void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
+  if (!overlayEnsure()) return;
+  EnvScope es;
+  JNIEnv *env = es.env;
+  if (!env) return;
+  const std::string apps = g_dir + "/phone_apps.txt";
+  if (which == 1 || which == 3) env->CallStaticVoidMethod(g_jb.ovCls, which == 1 ? g_jb.oHide : g_jb.oDestroy);
+  else {
+    jstring js = toJ(env, apps);
+    env->CallStaticVoidMethod(g_jb.ovCls, which == 0 ? g_jb.oShow : g_jb.oToggle, js);
+    env->DeleteLocalRef(js);
+  }
+  takeExc(env);
+}
+void overlayShow() { overlayCall(0); }
+void overlayHide() { if (g_jb.ovOk) overlayCall(1); }
+void overlayToggle() { overlayCall(2); }
+void overlayDestroy() { if (g_jb.ovOk) overlayCall(3); }
 
 // ------------------------------------------------------------------ geometry
 Rect phoneRect(float W, float H) {
@@ -1280,8 +1335,13 @@ void onToggle(std::string_view id, bool on) {
   if (id != kModuleId) return;
   std::lock_guard<std::mutex> lock(g_m);
   g_enabled = on;
-  if (on) { g_open = true; g_app = HOME; g_openedAt = nowS(); g_sentEmpty = false; }
-  else { stopTyping(); g_open = false; saveState(); g_sentEmpty = false; render(); }
+  if (on) {
+    g_app = HOME; g_openedAt = nowS(); g_sentEmpty = false;
+    if (g_mode == 0) { g_open = false; overlayShow(); } else g_open = true;
+  } else {
+    overlayHide();
+    stopTyping(); g_open = false; saveState(); g_sentEmpty = false; render();
+  }
 }
 void onConfigChanged(std::string_view id, std::string_view key, std::string_view value) {
   if (id != kModuleId) return;
@@ -1290,7 +1350,17 @@ void onConfigChanged(std::string_view id, std::string_view key, std::string_view
   if (key == "size") g_size = std::clamp(std::atoi(v.c_str()), 0, 2);
   else if (key == "theme") g_theme = std::clamp(std::atoi(v.c_str()), 0, 4);
   else if (key == "h24") g_24h = v == "true";
-  else if (key == "openPhone") { g_open = true; g_sentEmpty = false; }
+  else if (key == "mode") {
+    const int nm = std::clamp(std::atoi(v.c_str()), 0, 1);
+    if (nm != g_mode) {
+      g_mode = nm;
+      if (g_enabled.load()) {
+        if (g_mode == 0) { stopTyping(); g_open = false; overlayShow(); }
+        else { overlayHide(); g_open = true; g_sentEmpty = false; }
+      }
+    }
+  }
+  else if (key == "openPhone") { if (g_mode == 0) overlayShow(); else { g_open = true; g_sentEmpty = false; } }
   else if (key == "resetPos") { g_px = 0.82f; g_py = 0.5f; }
   saveState();
 }
@@ -1322,11 +1392,12 @@ public:
     using pl::modmenu::ConfigType;
     const bool ok =
         pl::modmenu::ModuleBuilder(kModuleId, "Virtual Phone")
-            .description("A phone on your screen with Clock, Calculator, Notes, Counter and a game. Drag the top bar to move it.")
+            .description("A floating phone over Minecraft with a real browser and your apps (YouTube, Instagram, ChatGPT...). Drag the top bar to move it.")
             .defaultEnabled(false)
             .hideInHudEditor(true)
             .onToggle(onToggle)
             .config("openPhone", "Show the phone", ConfigType::Button, "true")
+            .config("mode", "Phone style", ConfigType::Radio, std::to_string(g_mode), "Floating window,HUD phone")
             .config("size", "Phone size", ConfigType::Radio, std::to_string(g_size), "Small,Medium,Large")
             .config("theme", "Theme", ConfigType::Radio, std::to_string(g_theme), "Ocean,Sunset,Forest,Night,Candy")
             .config("h24", "24-hour clock", ConfigType::Toggle, g_24h ? "true" : "false")
@@ -1341,7 +1412,8 @@ public:
         .onEvent([](std::string_view, pl::modmenu::ButtonEvent ev, float) {
           if (ev == pl::modmenu::ButtonEvent::Click) {
             std::lock_guard<std::mutex> lock(g_m);
-            if (g_open) { stopTyping(); g_open = false; }
+            if (g_mode == 0) overlayToggle();
+            else if (g_open) { stopTyping(); g_open = false; }
             else { g_open = true; g_sentEmpty = false; }
           }
         })
@@ -1356,6 +1428,7 @@ public:
   bool disable(pl::mod::ModContext &) {
     std::lock_guard<std::mutex> lock(g_m);
     g_enabled = false;
+    overlayHide();
     stopTyping();
     g_open = false;
     return true;
@@ -1364,6 +1437,7 @@ public:
     g_shutting = true;
     g_enabled = false;
     jbShutdown();
+    overlayDestroy();
     pl::modmenu::unregisterButton(kButtonId);
     if (g_ticker.joinable()) g_ticker.join();
     pl::modmenu::submitDrawCommands(kModuleId, {});
