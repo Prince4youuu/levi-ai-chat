@@ -17,12 +17,15 @@
 #include <mutex>
 #include <span>
 #include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "phone_dex.h"
 #include "phone_icon.h"
 
 #include <pl/Mod.hpp>
@@ -83,13 +86,14 @@ const Theme kThemes[5] = {
 };
 
 // ------------------------------------------------------------------ app ids
-enum App { HOME = 0, CLOCK = 1, CALC = 2, NOTES = 3, COUNTER = 4, GAME = 5, APPS = 6, SETTINGS = 7 };
-const char *kAppName[7] = {"Clock", "Calc", "Notes", "Counter", "Game", "Apps", "Settings"};
+enum App { HOME = 0, CLOCK = 1, CALC = 2, NOTES = 3, COUNTER = 4, GAME = 5, APPS = 6, BROWSER = 7, SETTINGS = 8 };
+const char *kAppName[8] = {"Clock", "Calc", "Notes", "Counter", "Game", "Apps", "Browser", "Settings"};
+enum TypeMode { TM_NONE = 0, TM_NOTE = 1, TM_URL = 2, TM_PAGE = 3 };
 
 // real Android apps the phone can launch next to the game
 struct Launch { const char *label; const char *pkg; const char *url; uint32_t col; const char *mark; };
 const Launch kLaunch[6] = {
-    {"YouTube", "com.google.android.youtube", "https://www.youtube.com", 0xFFDC2626u, ">"},
+    {"YouTube", "com.google.android.youtube", "https://m.youtube.com", 0xFFDC2626u, ">"},
     {"YT Music", "com.google.android.apps.youtube.music", "https://music.youtube.com", 0xFFEF4444u, "o"},
     {"Instagram", "com.instagram.android", "https://www.instagram.com", 0xFFC026D3u, "IG"},
     {"Chrome", "com.android.chrome", "https://www.google.com", 0xFF2563EBu, "C"},
@@ -110,7 +114,8 @@ enum Act {
   A_NEWGAME = 510,
   A_THEME = 600,     // 600..604
   A_SIZE = 610,      // 610..612
-  A_H24 = 620, A_RESETPOS = 621,
+  A_H24 = 620, A_RESETPOS = 621, A_EXT = 622,
+  A_WEB = 800, A_BR_URL = 801, A_BR_BACK = 802, A_BR_FWD = 803, A_BR_RELOAD = 804, A_BR_DESK = 805, A_BR_KEYS = 806,
   A_CNT = 700,       // 700 + i*2 (minus), 701 + i*2 (plus)
   A_CNT_RESET = 720,
 };
@@ -136,6 +141,7 @@ struct Calc { std::string disp = "0"; double acc = 0; char op = 0; bool fresh = 
 std::string g_notes[5];
 int g_noteSel = -1;
 bool g_typing = false;
+int g_typeMode = TM_NONE;
 
 // counters
 const char *kCntName[4] = {"Kills", "Deaths", "Wins", "Points"};
@@ -156,6 +162,19 @@ double g_launchMsgUntil = 0;
 std::vector<Hot> g_hots;
 bool g_sentEmpty = false;
 
+// in-phone browser (a WebView in a Java helper, drawn into an image)
+constexpr int g_bw = 360, g_bh = 580;
+bool g_ext = false;                 // true = apps open outside (split-screen), false = inside the phone
+std::string g_urlBuf;
+bool g_urlFresh = false;
+std::string g_brErr, g_brStatus = "starting", g_brTitle, g_brUrl;
+int g_brProgress = 100;
+long long g_lastFrame = -1;
+int g_imgIdx = 0;
+std::string g_imgId;
+bool g_haveFrame = false, g_jbActive = false, g_desktop = false;
+Rect g_webArea;
+
 // ------------------------------------------------------------------ persistence
 void saveNotes() {
   if (g_dir.empty()) return;
@@ -167,7 +186,7 @@ void saveNotes() {
 void saveState() {
   if (g_dir.empty()) return;
   std::ofstream f(g_dir + "/phone.txt", std::ios::trunc);
-  f << "px=" << g_px << "\npy=" << g_py << "\nsize=" << g_size << "\ntheme=" << g_theme << "\nh24=" << (g_24h ? 1 : 0)
+  f << "px=" << g_px << "\npy=" << g_py << "\nsize=" << g_size << "\ntheme=" << g_theme << "\nh24=" << (g_24h ? 1 : 0) << "\next=" << (g_ext ? 1 : 0)
     << "\nwins=" << g_wins << "\nlosses=" << g_losses << "\ndraws=" << g_draws << "\n";
   for (int i = 0; i < 4; ++i) f << "c" << i << "=" << g_cnt[i] << "\n";
 }
@@ -184,6 +203,7 @@ void loadState() {
       else if (k == "size") g_size = std::clamp(std::atoi(v.c_str()), 0, 2);
       else if (k == "theme") g_theme = std::clamp(std::atoi(v.c_str()), 0, 4);
       else if (k == "h24") g_24h = v == "1";
+      else if (k == "ext") g_ext = v == "1";
       else if (k == "wins") g_wins = std::atoi(v.c_str());
       else if (k == "losses") g_losses = std::atoi(v.c_str());
       else if (k == "draws") g_draws = std::atoi(v.c_str());
@@ -325,10 +345,12 @@ const char *kCalcKeys[20] = {"C", "+/-", "%", "/", "7", "8", "9", "x", "4", "5",
 // ------------------------------------------------------------------ notes / typing
 void stopTyping() {
   if (g_typing) { g_typing = false; pl::input::hideKeyboard(); }
+  g_typeMode = TM_NONE;
   saveNotes();
 }
-void startTyping() {
+void startTyping(int mode = TM_NOTE) {
   g_typing = true;
+  g_typeMode = mode;
   pl::input::showKeyboard();
 }
 void appendNote(const std::string &raw) {
@@ -478,6 +500,247 @@ bool launchApp(const Launch &L) {
   return ok;
 }
 
+// ------------------------------------------------------------------ in-phone browser bridge (Java helper loaded from embedded dex)
+struct Jb {
+  jclass cls = nullptr;
+  jobject buf = nullptr;
+  bool ok = false, started = false;
+  jmethodID mStart = nullptr, mLoad = nullptr, mBack = nullptr, mFwd = nullptr, mReload = nullptr, mTap = nullptr, mScroll = nullptr,
+            mText = nullptr, mDel = nullptr, mEnter = nullptr, mActive = nullptr, mDesktop = nullptr, mFrame = nullptr, mTitle = nullptr,
+            mUrl = nullptr, mProg = nullptr, mStatus = nullptr, mBuffer = nullptr, mShutdown = nullptr;
+} g_jb;
+
+struct EnvScope {
+  JNIEnv *env = nullptr;
+  bool at = false;
+  EnvScope() {
+    if (!g_vm) return;
+    const jint st = g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+    if (st == JNI_EDETACHED) {
+#ifdef __ANDROID__
+      if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) { env = nullptr; return; }
+#else
+      if (g_vm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr) != JNI_OK) { env = nullptr; return; }
+#endif
+      at = true;
+    } else if (st != JNI_OK) env = nullptr;
+  }
+  ~EnvScope() { if (at && g_vm) g_vm->DetachCurrentThread(); }
+};
+
+std::string jstr(JNIEnv *env, jstring s) {
+  if (!s) return "";
+  const char *c = env->GetStringUTFChars(s, nullptr);
+  std::string r = c ? c : "";
+  if (c) env->ReleaseStringUTFChars(s, c);
+  env->DeleteLocalRef(s);
+  return r;
+}
+std::string takeExc(JNIEnv *env) {
+  if (!env->ExceptionCheck()) return "";
+  jthrowable t = env->ExceptionOccurred();
+  env->ExceptionClear();
+  std::string r = "java exception";
+  jclass oc = env->FindClass("java/lang/Object");
+  jmethodID ts = oc ? env->GetMethodID(oc, "toString", "()Ljava/lang/String;") : nullptr;
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  if (ts && t) {
+    jstring js = static_cast<jstring>(env->CallObjectMethod(t, ts));
+    if (env->ExceptionCheck()) env->ExceptionClear(); else r = jstr(env, js);
+  }
+  return r;
+}
+// UTF-8 -> Java string (via UTF-16, so emoji and odd bytes are safe)
+jstring toJ(JNIEnv *env, const std::string &s) {
+  std::vector<jchar> u;
+  for (size_t i = 0; i < s.size();) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    uint32_t cp = 0xFFFD;
+    size_t n = 1;
+    if (c < 0x80) cp = c;
+    else if ((c >> 5) == 6 && i + 1 < s.size()) { cp = ((c & 0x1Fu) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3Fu); n = 2; }
+    else if ((c >> 4) == 14 && i + 2 < s.size()) { cp = ((c & 0x0Fu) << 12) | ((static_cast<unsigned char>(s[i + 1]) & 0x3Fu) << 6) | (static_cast<unsigned char>(s[i + 2]) & 0x3Fu); n = 3; }
+    else if ((c >> 3) == 30 && i + 3 < s.size()) { cp = ((c & 0x07u) << 18) | ((static_cast<unsigned char>(s[i + 1]) & 0x3Fu) << 12) | ((static_cast<unsigned char>(s[i + 2]) & 0x3Fu) << 6) | (static_cast<unsigned char>(s[i + 3]) & 0x3Fu); n = 4; }
+    i += n;
+    if (cp >= 0x10000) { cp -= 0x10000; u.push_back(static_cast<jchar>(0xD800 + (cp >> 10))); u.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF))); }
+    else u.push_back(static_cast<jchar>(cp));
+  }
+  return env->NewString(u.data(), static_cast<jsize>(u.size()));
+}
+
+bool jbLoadDex() {
+  if (g_jb.ok) return true;
+  if (kPhoneDexLen < 200) { g_brErr = "Java helper was not built into this version"; return false; }
+  EnvScope es;
+  JNIEnv *env = es.env;
+  if (!env) { g_brErr = "Could not reach Java"; return false; }
+  env->PushLocalFrame(64);
+  bool ok = false;
+  auto clr = [&]() { if (env->ExceptionCheck()) env->ExceptionClear(); };
+  do {
+    jclass atc = env->FindClass("android/app/ActivityThread");
+    clr();
+    jmethodID cur = atc ? env->GetStaticMethodID(atc, "currentApplication", "()Landroid/app/Application;") : nullptr;
+    clr();
+    jobject app = cur ? env->CallStaticObjectMethod(atc, cur) : nullptr;
+    clr();
+    if (!app) { g_brErr = "No Android app context"; break; }
+    jclass appc = env->GetObjectClass(app);
+    jmethodID gcc = env->GetMethodID(appc, "getCodeCacheDir", "()Ljava/io/File;");
+    clr();
+    jobject dirF = gcc ? env->CallObjectMethod(app, gcc) : nullptr;
+    clr();
+    jclass fc = env->FindClass("java/io/File");
+    jmethodID gap = fc ? env->GetMethodID(fc, "getAbsolutePath", "()Ljava/lang/String;") : nullptr;
+    clr();
+    if (!dirF || !gap) { g_brErr = "No code cache folder"; break; }
+    const std::string base = jstr(env, static_cast<jstring>(env->CallObjectMethod(dirF, gap))) + "/levi_phone";
+    clr();
+    mkdir(base.c_str(), 0700);
+    mkdir((base + "/opt").c_str(), 0700);
+    const std::string dex = base + "/phone_browser.dex";
+    chmod(dex.c_str(), 0600);
+    unlink(dex.c_str());
+    {
+      std::ofstream f(dex, std::ios::binary | std::ios::trunc);
+      f.write(reinterpret_cast<const char *>(kPhoneDex), static_cast<std::streamsize>(kPhoneDexLen));
+      if (!f) { g_brErr = "Could not write helper file"; break; }
+    }
+    chmod(dex.c_str(), 0400);   // Android refuses writable dex files
+    jmethodID gcl = env->GetMethodID(appc, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    clr();
+    jobject parent = gcl ? env->CallObjectMethod(app, gcl) : nullptr;
+    clr();
+    jclass dcl = env->FindClass("dalvik/system/DexClassLoader");
+    jmethodID dctor = dcl ? env->GetMethodID(dcl, "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V") : nullptr;
+    clr();
+    if (!dctor) { g_brErr = "DexClassLoader missing"; break; }
+    jstring jdex = env->NewStringUTF(dex.c_str());
+    jstring jopt = env->NewStringUTF((base + "/opt").c_str());
+    jobject loader = env->NewObject(dcl, dctor, jdex, jopt, static_cast<jstring>(nullptr), parent);
+    if (!loader) { g_brErr = "Loader: " + takeExc(env); break; }
+    jclass clc = env->FindClass("java/lang/ClassLoader");
+    jmethodID lc = clc ? env->GetMethodID(clc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
+    clr();
+    jobject pb = lc ? env->CallObjectMethod(loader, lc, env->NewStringUTF("levi.phone.PhoneBrowser")) : nullptr;
+    if (!pb) { g_brErr = "Load class: " + takeExc(env); break; }
+    g_jb.cls = static_cast<jclass>(env->NewGlobalRef(pb));
+    auto sm = [&](const char *n, const char *sig) { jmethodID m = env->GetStaticMethodID(g_jb.cls, n, sig); clr(); return m; };
+    g_jb.mStart = sm("start", "(II)V");
+    g_jb.mLoad = sm("load", "(Ljava/lang/String;)V");
+    g_jb.mBack = sm("back", "()V");
+    g_jb.mFwd = sm("forward", "()V");
+    g_jb.mReload = sm("reload", "()V");
+    g_jb.mTap = sm("tap", "(II)V");
+    g_jb.mScroll = sm("scroll", "(IIII)V");
+    g_jb.mText = sm("typeText", "(Ljava/lang/String;)V");
+    g_jb.mDel = sm("backspace", "()V");
+    g_jb.mEnter = sm("enter", "()V");
+    g_jb.mActive = sm("setActive", "(Z)V");
+    g_jb.mDesktop = sm("setDesktop", "(Z)V");
+    g_jb.mFrame = sm("frame", "()J");
+    g_jb.mTitle = sm("title", "()Ljava/lang/String;");
+    g_jb.mUrl = sm("url", "()Ljava/lang/String;");
+    g_jb.mProg = sm("progress", "()I");
+    g_jb.mStatus = sm("status", "()Ljava/lang/String;");
+    g_jb.mBuffer = sm("buffer", "()Ljava/nio/ByteBuffer;");
+    g_jb.mShutdown = sm("shutdown", "()V");
+    if (!g_jb.mStart || !g_jb.mLoad || !g_jb.mTap || !g_jb.mScroll || !g_jb.mText || !g_jb.mFrame || !g_jb.mBuffer || !g_jb.mStatus) { g_brErr = "Helper methods missing"; break; }
+    g_jb.ok = true;
+    g_brErr.clear();
+    ok = true;
+  } while (false);
+  env->PopLocalFrame(nullptr);
+  return ok;
+}
+bool jbEnsure() {
+  if (!g_vm) { g_brErr = "No Java VM"; return false; }
+  if (!g_jb.ok && !jbLoadDex()) return false;
+  if (!g_jb.started) {
+    EnvScope es;
+    if (!es.env) { g_brErr = "Could not reach Java"; return false; }
+    es.env->CallStaticVoidMethod(g_jb.cls, g_jb.mStart, static_cast<jint>(g_bw), static_cast<jint>(g_bh));
+    const std::string ex = takeExc(es.env);
+    if (!ex.empty()) { g_brErr = "Start: " + ex; return false; }
+    g_jb.started = true;
+    g_lastFrame = -1;
+    g_haveFrame = false;
+  }
+  return true;
+}
+void jbVoid(jmethodID m) {
+  if (!g_jb.started || !m) return;
+  EnvScope es;
+  if (!es.env) return;
+  es.env->CallStaticVoidMethod(g_jb.cls, m);
+  takeExc(es.env);
+}
+void jbBool(jmethodID m, bool v) {
+  if (!g_jb.started || !m) return;
+  EnvScope es;
+  if (!es.env) return;
+  es.env->CallStaticVoidMethod(g_jb.cls, m, static_cast<jboolean>(v ? JNI_TRUE : JNI_FALSE));
+  takeExc(es.env);
+}
+void jbStr(jmethodID m, const std::string &t) {
+  if (!g_jb.started || !m) return;
+  EnvScope es;
+  if (!es.env) return;
+  jstring js = toJ(es.env, t);
+  es.env->CallStaticVoidMethod(g_jb.cls, m, js);
+  es.env->DeleteLocalRef(js);
+  takeExc(es.env);
+}
+void jbLoad(const std::string &u) { if (jbEnsure()) jbStr(g_jb.mLoad, u); }
+void jbTap(int x, int y) {
+  if (!g_jb.started) return;
+  EnvScope es;
+  if (!es.env) return;
+  es.env->CallStaticVoidMethod(g_jb.cls, g_jb.mTap, static_cast<jint>(x), static_cast<jint>(y));
+  takeExc(es.env);
+}
+void jbScroll(int x, int y, int dx, int dy) {
+  if (!g_jb.started) return;
+  EnvScope es;
+  if (!es.env) return;
+  es.env->CallStaticVoidMethod(g_jb.cls, g_jb.mScroll, static_cast<jint>(x), static_cast<jint>(y), static_cast<jint>(dx), static_cast<jint>(dy));
+  takeExc(es.env);
+}
+void jbShutdown() {
+  if (g_jb.started) jbVoid(g_jb.mShutdown);
+  g_jb.started = false;
+}
+// copy the newest page picture into the overlay (called from the draw tick, lock held)
+void pollBrowser() {
+  if (!g_jb.ok || !g_jb.started) return;
+  EnvScope es;
+  JNIEnv *env = es.env;
+  if (!env) return;
+  g_brStatus = jstr(env, static_cast<jstring>(env->CallStaticObjectMethod(g_jb.cls, g_jb.mStatus)));
+  g_brTitle = jstr(env, static_cast<jstring>(env->CallStaticObjectMethod(g_jb.cls, g_jb.mTitle)));
+  g_brUrl = jstr(env, static_cast<jstring>(env->CallStaticObjectMethod(g_jb.cls, g_jb.mUrl)));
+  g_brProgress = env->CallStaticIntMethod(g_jb.cls, g_jb.mProg);
+  const long long f = env->CallStaticLongMethod(g_jb.cls, g_jb.mFrame);
+  if (!g_jb.buf) {
+    jobject b = env->CallStaticObjectMethod(g_jb.cls, g_jb.mBuffer);
+    if (b) g_jb.buf = env->NewGlobalRef(b);
+  }
+  if (g_jb.buf && f != g_lastFrame) {
+    void *px = env->GetDirectBufferAddress(g_jb.buf);
+    if (px) {
+      const std::string id = std::string("levi_phone_web") + (g_imgIdx ^ 1 ? "1" : "0");
+      if (pl::modmenu::registerImage(id, std::span<const unsigned char>(static_cast<const unsigned char *>(px), static_cast<size_t>(g_bw) * g_bh * 4), g_bw, g_bh)) {
+        g_imgIdx ^= 1;
+        g_imgId = id;
+        g_lastFrame = f;
+        g_haveFrame = true;
+      }
+    }
+  }
+  const std::string ex = takeExc(env);
+  if (!ex.empty()) g_brErr = ex;
+}
+
 // ------------------------------------------------------------------ geometry
 Rect phoneRect(float W, float H) {
   const float frac = g_size == 0 ? 0.70f : g_size == 2 ? 0.96f : 0.84f;
@@ -517,11 +780,11 @@ void drawHome(Ctx &c, const Rect &ct, double t) {
   const int mins = static_cast<int>((nowS() - g_openedAt) / 60.0);
   dText(c.v, cx, ct.y + U(138), FS(16), alphaOf(c.accent, 255), "Playing for " + std::to_string(mins) + " min", -2.0f);
   const float cw = ct.w / 3.0f, isz = std::min(cw * 0.72f, U(88));
-  for (int i = 0; i < 7; ++i) {
+  for (int i = 0; i < 8; ++i) {
     const float gx = ct.x + (static_cast<float>(i % 3) + 0.5f) * cw;
     const float gy = ct.y + U(200) + static_cast<float>(i / 3) * U(140);
     const Rect ic{gx - isz / 2, gy - isz / 2, isz, isz};
-    static const uint32_t cols[7] = {0xFF3B82F6u, 0xFFF59E0Bu, 0xFFFACC15u, 0xFF10B981u, 0xFFEC4899u, 0xFF6366F1u, 0xFF8B95A5u};
+    static const uint32_t cols[8] = {0xFF3B82F6u, 0xFFF59E0Bu, 0xFFFACC15u, 0xFF10B981u, 0xFFEC4899u, 0xFF6366F1u, 0xFF0EA5E9u, 0xFF8B95A5u};
     dRect(c.v, ic, isz * 0.26f, cols[i]);
     const float mx = gx, my = gy;
     switch (i) {
@@ -544,6 +807,12 @@ void drawHome(Ctx &c, const Rect &ct, double t) {
         break;
       case 5: // apps: 2x2 squares
         for (int k = 0; k < 4; ++k) dRect(c.v, mx - isz * 0.26f + static_cast<float>(k % 2) * isz * 0.30f, my - isz * 0.26f + static_cast<float>(k / 2) * isz * 0.30f, isz * 0.22f, isz * 0.22f, 4, 0xFFFFFFFFu);
+        break;
+      case 6: // browser globe
+        dCircle(c.v, mx, my, isz * 0.32f, 0xFFFFFFFFu);
+        dRect(c.v, mx - isz * 0.32f, my - 1.5f, isz * 0.64f, 3, 1, 0xFF0EA5E9u);
+        dRect(c.v, mx - 1.5f, my - isz * 0.32f, 3, isz * 0.64f, 1, 0xFF0EA5E9u);
+        dCircle(c.v, mx, my, isz * 0.14f, 0x000EA5E9u);
         break;
       default: // settings gear
         dCircle(c.v, mx, my, isz * 0.30f, 0xFFFFFFFFu);
@@ -672,7 +941,7 @@ void drawGame(Ctx &c, const Rect &ct) {
 
 void drawApps(Ctx &c, const Rect &ct) {
   title(c, ct, "Apps");
-  dText(c.v, ct.x + 4, ct.y + U(70), FS(15), 0xFFCFD8E6u, "Opens beside Minecraft. Put the game in split-screen first.");
+  dText(c.v, ct.x + 4, ct.y + U(70), FS(15), 0xFFCFD8E6u, g_ext ? "Opens beside Minecraft. Use split-screen first." : "Opens inside the phone browser.");
   const float cw = ct.w / 2.0f, isz = std::min(cw * 0.62f, U(110));
   for (int i = 0; i < 6; ++i) {
     const float gx = ct.x + (static_cast<float>(i % 2) + 0.5f) * cw;
@@ -687,6 +956,43 @@ void drawApps(Ctx &c, const Rect &ct) {
     dRect(c.v, ct.x, ct.y + ct.h - U(46), ct.w, U(40), U(14), 0xE0000000u);
     dText(c.v, ct.x + ct.w / 2, ct.y + ct.h - U(20), FS(16), 0xFFFFFFFFu, g_launchMsg, -2.0f);
   }
+}
+
+void drawBrowser(Ctx &c, const Rect &ct) {
+  const bool typingUrl = g_typing && g_typeMode == TM_URL;
+  const Rect ub{ct.x, ct.y, ct.w, U(36)};
+  dRect(c.v, ub, U(18), typingUrl ? 0xFFFFFFFFu : 0xFF0B0F18u);
+  std::string shown = typingUrl ? g_urlBuf : (g_brTitle.empty() ? g_brUrl : g_brTitle);
+  if (typingUrl && std::fmod(nowS(), 1.0) < 0.6) shown += "|";
+  if (shown.empty()) shown = "Tap to type a link or search";
+  const size_t maxc = std::max<size_t>(10, static_cast<size_t>((ub.w - U(28)) / (FS(16) * 0.52f)));
+  if (utf8Len(shown) > maxc) shown = typingUrl ? shown.substr(shown.size() - std::min(shown.size(), maxc)) : shown.substr(0, maxc - 1) + "...";
+  dText(c.v, ub.x + U(14), ub.y + U(25), FS(16), typingUrl ? 0xFF111827u : 0xFFE5E7EBu, shown);
+  hot(c, ub, A_BR_URL);
+  const float gap = U(6), bw = (ct.w - gap * 4) / 5.0f, by = ct.y + U(42), bh = U(34);
+  btn(c, {ct.x, by, bw, bh}, A_BR_BACK, 0xFF475569u, "<", 20);
+  btn(c, {ct.x + (bw + gap), by, bw, bh}, A_BR_FWD, 0xFF475569u, ">", 20);
+  btn(c, {ct.x + (bw + gap) * 2, by, bw, bh}, A_BR_RELOAD, 0xFF475569u, "Reload", 13);
+  btn(c, {ct.x + (bw + gap) * 3, by, bw, bh}, A_BR_DESK, g_desktop ? c.accent : 0xFF475569u, "PC", 15);
+  btn(c, {ct.x + (bw + gap) * 4, by, bw, bh}, A_BR_KEYS, (g_typing && g_typeMode == TM_PAGE) ? 0xFF22C55Eu : 0xFF475569u, "Type", 14);
+  const Rect wa{ct.x, ct.y + U(84), ct.w, ct.h - U(84)};
+  g_webArea = wa;
+  dRect(c.v, wa, U(10), 0xFFFFFFFFu);
+  if (g_haveFrame && !g_imgId.empty()) {
+    DrawCmd d;
+    d.type = DrawType::Image; d.x = wa.x; d.y = wa.y; d.w = wa.w; d.h = wa.h; d.color = 0xFFFFFFFFu; d.imageId = g_imgId;
+    c.v.push_back(std::move(d));
+  }
+  if (g_brProgress > 0 && g_brProgress < 100) dRect(c.v, wa.x, wa.y, wa.w * static_cast<float>(g_brProgress) / 100.0f, U(4), 0, c.accent);
+  std::string msg;
+  if (!g_brErr.empty()) msg = g_brErr;
+  else if (g_brStatus != "ready" && g_brStatus != "starting") msg = g_brStatus;
+  else if (!g_haveFrame) msg = "Starting browser...";
+  if (!msg.empty()) {
+    const std::vector<std::string> ls = wrapText(msg, 30);
+    for (size_t i = 0; i < ls.size() && i < 8; ++i) dText(c.v, wa.x + wa.w / 2, wa.y + U(80) + static_cast<float>(i) * U(24), FS(17), 0xFF334155u, ls[i], -2.0f);
+  }
+  hot(c, wa, A_WEB);
 }
 
 void drawSettings(Ctx &c, const Rect &ct) {
@@ -712,6 +1018,8 @@ void drawSettings(Ctx &c, const Rect &ct) {
   btn(c, {ct.x, y, ct.w, U(52)}, A_H24, 0xFF475569u, g_24h ? "Clock: 24-hour" : "Clock: 12-hour (AM/PM)", 18);
   y += U(52) + U(12);
   btn(c, {ct.x, y, ct.w, U(52)}, A_RESETPOS, 0xFF475569u, "Reset phone position", 18);
+  y += U(52) + U(12);
+  btn(c, {ct.x, y, ct.w, U(52)}, A_EXT, 0xFF475569u, g_ext ? "Apps open: outside (split-screen)" : "Apps open: inside the phone", 16);
 }
 
 void render() {
@@ -720,6 +1028,9 @@ void render() {
   surface(W, H);
   const double t = nowS();
   if (g_enabled.load() && g_open) {
+    const bool wantWeb = g_app == BROWSER;
+    if (wantWeb != g_jbActive) { g_jbActive = wantWeb; jbBool(g_jb.mActive, wantWeb); }
+    if (wantWeb) pollBrowser();
     const Rect P = phoneRect(W, H);
     g_u = P.h / 800.0f;
     const Theme &th = kThemes[g_theme];
@@ -752,12 +1063,14 @@ void render() {
       case COUNTER: drawCounter(c, ct); break;
       case GAME: drawGame(c, ct); break;
       case APPS: drawApps(c, ct); break;
+      case BROWSER: drawBrowser(c, ct); break;
       case SETTINGS: drawSettings(c, ct); break;
       default: drawHome(c, ct, t); break;
     }
     g_hots = c.hots;
     g_sentEmpty = false;
   } else {
+    if (g_jbActive) { g_jbActive = false; jbBool(g_jb.mActive, false); }
     g_hots.clear();
     if (g_sentEmpty) return;   // nothing to draw and the screen is already clear
     g_sentEmpty = true;
@@ -767,7 +1080,8 @@ void render() {
 
 // ------------------------------------------------------------------ actions
 void goHome() {
-  if (g_app == NOTES) { stopTyping(); g_noteSel = -1; }
+  if (g_app == NOTES) g_noteSel = -1;
+  stopTyping();
   g_app = HOME;
 }
 void doAction(int id) {
@@ -775,12 +1089,23 @@ void doAction(int id) {
   if (id == A_HOME) { goHome(); return; }
   if (id >= A_LAUNCH && id < A_LAUNCH + 6) {
     const Launch &L = kLaunch[id - A_LAUNCH];
-    const bool ok = launchApp(L);
-    g_launchMsg = ok ? std::string("Opening ") + L.label + "..." : std::string("Could not open ") + L.label;
-    g_launchMsgUntil = nowS() + 3.0;
+    if (g_ext) {
+      const bool ok = launchApp(L);
+      g_launchMsg = ok ? std::string("Opening ") + L.label + "..." : std::string("Could not open ") + L.label;
+      g_launchMsgUntil = nowS() + 3.0;
+    } else {
+      stopTyping();
+      g_app = BROWSER;
+      jbLoad(L.url);
+    }
     return;
   }
-  if (id >= A_APP && id < A_APP + 7) { g_app = id - A_APP + 1; if (g_app == NOTES) g_noteSel = -1; return; }
+  if (id >= A_APP && id < A_APP + 8) {
+    g_app = id - A_APP + 1;
+    if (g_app == NOTES) g_noteSel = -1;
+    if (g_app == BROWSER) jbEnsure();
+    return;
+  }
   if (id >= A_CALC && id < A_CALC + 20) { calcKey(kCalcKeys[id - A_CALC]); return; }
   if (id >= A_NOTE && id < A_NOTE + 5) { g_noteSel = id - A_NOTE; startTyping(); return; }
   switch (id) {
@@ -794,6 +1119,14 @@ void doAction(int id) {
       return;
     case A_SW_RESET: g_swRun = false; g_swAccum = 0; return;
     case A_NEWGAME: newGame(); return;
+    case A_BR_URL: g_urlBuf = g_brUrl; g_urlFresh = true; startTyping(TM_URL); return;
+    case A_BR_BACK: jbVoid(g_jb.mBack); return;
+    case A_BR_FWD: jbVoid(g_jb.mFwd); return;
+    case A_BR_RELOAD: jbVoid(g_jb.mReload); return;
+    case A_BR_DESK: g_desktop = !g_desktop; jbBool(g_jb.mDesktop, g_desktop); return;
+    case A_BR_KEYS: if (g_typing && g_typeMode == TM_PAGE) stopTyping(); else startTyping(TM_PAGE); return;
+    case A_EXT: g_ext = !g_ext; saveState(); return;
+    case A_WEB: return;
     case A_H24: g_24h = !g_24h; saveState(); return;
     case A_RESETPOS: g_px = 0.82f; g_py = 0.5f; saveState(); return;
     case A_CNT_RESET: for (int &x : g_cnt) x = 0; saveState(); return;
@@ -810,8 +1143,50 @@ void doAction(int id) {
   }
 }
 
+
+void typeInput(const std::string &t) {
+  if (g_typeMode == TM_NOTE) { if (g_app == NOTES && g_noteSel >= 0) appendNote(t); return; }
+  if (g_typeMode == TM_URL) {
+    if (g_urlFresh) { g_urlBuf.clear(); g_urlFresh = false; }
+    for (char ch : t) {
+      if (ch == '\n') { jbLoad(g_urlBuf); stopTyping(); return; }
+      if (static_cast<unsigned char>(ch) >= 32 && g_urlBuf.size() < 400) g_urlBuf.push_back(ch);
+    }
+    return;
+  }
+  if (g_typeMode == TM_PAGE) jbStr(g_jb.mText, t);
+}
+void typeBackspace() {
+  if (g_typeMode == TM_NOTE) backspaceNote();
+  else if (g_typeMode == TM_URL) {
+    if (g_urlFresh) { g_urlBuf.clear(); g_urlFresh = false; return; }
+    if (g_urlBuf.empty()) return;
+    size_t k = g_urlBuf.size() - 1;
+    while (k > 0 && (static_cast<unsigned char>(g_urlBuf[k]) & 0xC0) == 0x80) --k;
+    g_urlBuf.erase(k);
+  } else if (g_typeMode == TM_PAGE) jbVoid(g_jb.mDel);
+}
+void typeEnter() {
+  if (g_typeMode == TM_NOTE) appendNote("\n");
+  else if (g_typeMode == TM_URL) { jbLoad(g_urlBuf); stopTyping(); }
+  else if (g_typeMode == TM_PAGE) jbVoid(g_jb.mEnter);
+}
+std::string utf8Of(unsigned int ch) {
+  std::string u;
+  if (ch < 0x80) u.push_back(static_cast<char>(ch));
+  else if (ch < 0x800) { u.push_back(static_cast<char>(0xC0 | (ch >> 6))); u.push_back(static_cast<char>(0x80 | (ch & 0x3F))); }
+  else if (ch < 0x10000) { u.push_back(static_cast<char>(0xE0 | (ch >> 12))); u.push_back(static_cast<char>(0x80 | ((ch >> 6) & 0x3F))); u.push_back(static_cast<char>(0x80 | (ch & 0x3F))); }
+  else { u.push_back(static_cast<char>(0xF0 | (ch >> 18))); u.push_back(static_cast<char>(0x80 | ((ch >> 12) & 0x3F))); u.push_back(static_cast<char>(0x80 | ((ch >> 6) & 0x3F))); u.push_back(static_cast<char>(0x80 | (ch & 0x3F))); }
+  return u;
+}
+bool typingActive() {
+  if (!g_typing || !g_open) return false;
+  if (g_typeMode == TM_NOTE) return g_app == NOTES && g_noteSel >= 0;
+  return g_app == BROWSER;
+}
+
 // ------------------------------------------------------------------ input
-struct Touch { bool active = false; int pointer = -1; int target = 0; float sx = 0, sy = 0, offx = 0, offy = 0; bool drag = false; } g_touch;
+struct Touch { bool active = false; int pointer = -1; int target = 0; float sx = 0, sy = 0, offx = 0, offy = 0; bool drag = false; float lastx = 0, lasty = 0; } g_touch;
 
 int hitAt(float x, float y) {
   for (size_t i = g_hots.size(); i-- > 0;) if (g_hots[i].r.has(x, y)) return g_hots[i].id;
@@ -837,6 +1212,30 @@ bool onTouch(const pl::input::TouchEvent &e) {
       if (isUp) { g_touch.active = false; if (g_touch.drag) saveState(); }
       return true;
     }
+    if (g_touch.target == A_WEB) {   // page: drag = scroll, tap = click
+      const Rect wa = g_webArea;
+      auto bx = [&](float x) { return static_cast<int>(std::clamp((x - wa.x) / std::max(1.0f, wa.w), 0.0f, 1.0f) * static_cast<float>(g_bw - 1)); };
+      auto by = [&](float y) { return static_cast<int>(std::clamp((y - wa.y) / std::max(1.0f, wa.h), 0.0f, 1.0f) * static_cast<float>(g_bh - 1)); };
+      if (isMove) {
+        if (!g_touch.drag && (std::fabs(e.x - g_touch.sx) > 10 || std::fabs(e.y - g_touch.sy) > 10)) {
+          g_touch.drag = true;
+          g_touch.lastx = e.x; g_touch.lasty = e.y;
+          return true;
+        }
+        if (g_touch.drag) {
+          const float dx = (g_touch.lastx - e.x) * static_cast<float>(g_bw) / std::max(1.0f, wa.w);
+          const float dy = (g_touch.lasty - e.y) * static_cast<float>(g_bh) / std::max(1.0f, wa.h);
+          jbScroll(bx(e.x), by(e.y), static_cast<int>(std::lround(dx)), static_cast<int>(std::lround(dy)));
+          g_touch.lastx = e.x; g_touch.lasty = e.y;
+        }
+        return true;
+      }
+      if (isUp) {
+        g_touch.active = false;
+        if (!g_touch.drag) jbTap(bx(e.x), by(e.y));
+      }
+      return true;
+    }
     if (!isUp) return true;
     g_touch.active = false;
     const int id = hitAt(e.x, e.y);
@@ -853,30 +1252,19 @@ bool onTouch(const pl::input::TouchEvent &e) {
 bool onText(const pl::input::TextInputEvent &e) {
   if (g_shutting.load() || !g_enabled.load()) return false;
   std::lock_guard<std::mutex> lock(g_m);
-  if (!g_typing || !g_open || g_app != NOTES || g_noteSel < 0) return false;
-  appendNote(e.text);
+  if (!typingActive()) return false;
+  typeInput(e.text);
   return true;
 }
 
 bool onKey(const pl::input::KeyEvent &e) {
   if (g_shutting.load() || !g_enabled.load()) return false;
   std::lock_guard<std::mutex> lock(g_m);
-  if (!g_typing || !g_open || g_app != NOTES || g_noteSel < 0) return false;
-  if (e.keyCode == 67) { if (e.isKeyDown) backspaceNote(); return true; }
-  if (e.keyCode == 66 || e.keyCode == 160) { if (e.isKeyDown) appendNote("\n"); return true; }
+  if (!typingActive()) return false;
+  if (e.keyCode == 67) { if (e.isKeyDown) typeBackspace(); return true; }
+  if (e.keyCode == 66 || e.keyCode == 160) { if (e.isKeyDown) typeEnter(); return true; }
   if (e.keyCode == 4) { if (e.isKeyDown) stopTyping(); return true; }
-  if (e.keyCode == 0 && e.unicodeChar >= 32) {
-    if (e.isKeyDown) {
-      std::string u;
-      const unsigned int ch = e.unicodeChar;
-      if (ch < 0x80) u.push_back(static_cast<char>(ch));
-      else if (ch < 0x800) { u.push_back(static_cast<char>(0xC0 | (ch >> 6))); u.push_back(static_cast<char>(0x80 | (ch & 0x3F))); }
-      else if (ch < 0x10000) { u.push_back(static_cast<char>(0xE0 | (ch >> 12))); u.push_back(static_cast<char>(0x80 | ((ch >> 6) & 0x3F))); u.push_back(static_cast<char>(0x80 | (ch & 0x3F))); }
-      else { u.push_back(static_cast<char>(0xF0 | (ch >> 18))); u.push_back(static_cast<char>(0x80 | ((ch >> 12) & 0x3F))); u.push_back(static_cast<char>(0x80 | ((ch >> 6) & 0x3F))); u.push_back(static_cast<char>(0x80 | (ch & 0x3F))); }
-      appendNote(u);
-    }
-    return true;
-  }
+  if (e.keyCode == 0 && e.unicodeChar >= 32) { if (e.isKeyDown) typeInput(utf8Of(e.unicodeChar)); return true; }
   return false;
 }
 
@@ -975,6 +1363,7 @@ public:
   bool unload(pl::mod::ModContext &) {
     g_shutting = true;
     g_enabled = false;
+    jbShutdown();
     pl::modmenu::unregisterButton(kButtonId);
     if (g_ticker.joinable()) g_ticker.join();
     pl::modmenu::submitDrawCommands(kModuleId, {});
