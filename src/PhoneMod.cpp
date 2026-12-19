@@ -80,13 +80,25 @@ const Theme kThemes[5] = {
 };
 
 // ------------------------------------------------------------------ app ids
-enum App { HOME = 0, CLOCK = 1, CALC = 2, NOTES = 3, COUNTER = 4, GAME = 5, SETTINGS = 6 };
-const char *kAppName[6] = {"Clock", "Calc", "Notes", "Counter", "Game", "Settings"};
+enum App { HOME = 0, CLOCK = 1, CALC = 2, NOTES = 3, COUNTER = 4, GAME = 5, APPS = 6, SETTINGS = 7 };
+const char *kAppName[7] = {"Clock", "Calc", "Notes", "Counter", "Game", "Apps", "Settings"};
+
+// real Android apps the phone can launch next to the game
+struct Launch { const char *label; const char *pkg; const char *url; uint32_t col; const char *mark; };
+const Launch kLaunch[6] = {
+    {"YouTube", "com.google.android.youtube", "https://www.youtube.com", 0xFFDC2626u, ">"},
+    {"YT Music", "com.google.android.apps.youtube.music", "https://music.youtube.com", 0xFFEF4444u, "o"},
+    {"Instagram", "com.instagram.android", "https://www.instagram.com", 0xFFC026D3u, "IG"},
+    {"Chrome", "com.android.chrome", "https://www.google.com", 0xFF2563EBu, "C"},
+    {"WhatsApp", "com.whatsapp", "https://web.whatsapp.com", 0xFF16A34Au, "W"},
+    {"Spotify", "com.spotify.music", "https://open.spotify.com", 0xFF15803Du, "S"},
+};
 
 // action ids for hit-testing
 enum Act {
   A_POWER = 1, A_HOME = 2, A_DRAG = 99,
-  A_APP = 10,        // 10..15 home icons
+  A_APP = 10,        // 10..16 home icons
+  A_LAUNCH = 30,     // 30..35 real-app shortcuts
   A_CALC = 100,      // 100..119 calculator keys
   A_NOTE = 200,      // 200..204 note slots
   A_NOTE_BACK = 290, A_NOTE_CLEAR = 291, A_NOTE_KEYS = 292, A_NOTE_AREA = 293,
@@ -135,6 +147,9 @@ int g_board[9] = {0};
 int g_gstate = 0;   // 0 playing, 1 you won, 2 phone won, 3 draw
 int g_wins = 0, g_losses = 0, g_draws = 0;
 
+JavaVM *g_vm = nullptr;
+std::string g_launchMsg;
+double g_launchMsgUntil = 0;
 std::vector<Hot> g_hots;
 bool g_sentEmpty = false;
 
@@ -383,6 +398,83 @@ void playCell(int i) {
   finishCheck();
 }
 
+
+// ------------------------------------------------------------------ launching real apps (opens them beside the game)
+// FLAG_ACTIVITY_NEW_TASK (0x10000000) | FLAG_ACTIVITY_LAUNCH_ADJACENT (0x00001000): when Minecraft is already in
+// split-screen / pop-up mode the app opens next to it, so the game keeps running.
+bool launchApp(const Launch &L) {
+  if (!g_vm) return false;
+  JNIEnv *env = nullptr;
+  bool attached = false;
+  const jint st = g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+  if (st == JNI_EDETACHED) {
+#ifdef __ANDROID__
+    if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+#else
+    if (g_vm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr) != JNI_OK) return false;
+#endif
+    attached = true;
+  } else if (st != JNI_OK || !env) return false;
+  bool ok = false;
+  env->PushLocalFrame(48);
+  auto clr = [&]() { if (env->ExceptionCheck()) env->ExceptionClear(); };
+  do {
+    jclass atc = env->FindClass("android/app/ActivityThread");
+    clr();
+    if (!atc) break;
+    jmethodID cur = env->GetStaticMethodID(atc, "currentApplication", "()Landroid/app/Application;");
+    clr();
+    if (!cur) break;
+    jobject app = env->CallStaticObjectMethod(atc, cur);
+    clr();
+    if (!app) break;
+    jclass appc = env->GetObjectClass(app);
+    jmethodID getPm = env->GetMethodID(appc, "getPackageManager", "()Landroid/content/pm/PackageManager;");
+    clr();
+    jobject intent = nullptr;
+    if (getPm) {
+      jobject pm = env->CallObjectMethod(app, getPm);
+      clr();
+      if (pm) {
+        jclass pmc = env->GetObjectClass(pm);
+        jmethodID getLi = env->GetMethodID(pmc, "getLaunchIntentForPackage", "(Ljava/lang/String;)Landroid/content/Intent;");
+        clr();
+        if (getLi) { intent = env->CallObjectMethod(pm, getLi, env->NewStringUTF(L.pkg)); clr(); }
+      }
+    }
+    jclass ic = env->FindClass("android/content/Intent");
+    clr();
+    if (!ic) break;
+    if (!intent) {   // app not installed: open its website instead
+      jclass uric = env->FindClass("android/net/Uri");
+      jmethodID parse = env->GetStaticMethodID(uric, "parse", "(Ljava/lang/String;)Landroid/net/Uri;");
+      clr();
+      jobject uri = parse ? env->CallStaticObjectMethod(uric, parse, env->NewStringUTF(L.url)) : nullptr;
+      clr();
+      jmethodID ictor = env->GetMethodID(ic, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V");
+      clr();
+      if (!uri || !ictor) break;
+      intent = env->NewObject(ic, ictor, env->NewStringUTF("android.intent.action.VIEW"), uri);
+      clr();
+    }
+    if (!intent) break;
+    jmethodID addF = env->GetMethodID(ic, "addFlags", "(I)Landroid/content/Intent;");
+    clr();
+    if (!addF) break;
+    env->CallObjectMethod(intent, addF, 0x10000000 | 0x00001000);
+    clr();
+    jmethodID sa = env->GetMethodID(appc, "startActivity", "(Landroid/content/Intent;)V");
+    clr();
+    if (!sa) break;
+    env->CallVoidMethod(app, sa, intent);
+    ok = !env->ExceptionCheck();
+    clr();
+  } while (false);
+  env->PopLocalFrame(nullptr);
+  if (attached) g_vm->DetachCurrentThread();
+  return ok;
+}
+
 // ------------------------------------------------------------------ geometry
 Rect phoneRect(float W, float H) {
   const float frac = g_size == 0 ? 0.70f : g_size == 2 ? 0.96f : 0.84f;
@@ -422,11 +514,11 @@ void drawHome(Ctx &c, const Rect &ct, double t) {
   const int mins = static_cast<int>((nowS() - g_openedAt) / 60.0);
   dText(c.v, cx, ct.y + U(138), FS(16), alphaOf(c.accent, 255), "Playing for " + std::to_string(mins) + " min", -2.0f);
   const float cw = ct.w / 3.0f, isz = std::min(cw * 0.72f, U(88));
-  for (int i = 0; i < 6; ++i) {
+  for (int i = 0; i < 7; ++i) {
     const float gx = ct.x + (static_cast<float>(i % 3) + 0.5f) * cw;
-    const float gy = ct.y + U(210) + static_cast<float>(i / 3) * U(150);
+    const float gy = ct.y + U(200) + static_cast<float>(i / 3) * U(140);
     const Rect ic{gx - isz / 2, gy - isz / 2, isz, isz};
-    static const uint32_t cols[6] = {0xFF3B82F6u, 0xFFF59E0Bu, 0xFFFACC15u, 0xFF10B981u, 0xFFEC4899u, 0xFF8B95A5u};
+    static const uint32_t cols[7] = {0xFF3B82F6u, 0xFFF59E0Bu, 0xFFFACC15u, 0xFF10B981u, 0xFFEC4899u, 0xFF6366F1u, 0xFF8B95A5u};
     dRect(c.v, ic, isz * 0.26f, cols[i]);
     const float mx = gx, my = gy;
     switch (i) {
@@ -446,6 +538,9 @@ void drawHome(Ctx &c, const Rect &ct, double t) {
         break;
       case 4: // game
         dText(c.v, mx, my + FS(13), FS(34), 0xFFFFFFFFu, "X O", -2.0f);
+        break;
+      case 5: // apps: 2x2 squares
+        for (int k = 0; k < 4; ++k) dRect(c.v, mx - isz * 0.26f + static_cast<float>(k % 2) * isz * 0.30f, my - isz * 0.26f + static_cast<float>(k / 2) * isz * 0.30f, isz * 0.22f, isz * 0.22f, 4, 0xFFFFFFFFu);
         break;
       default: // settings gear
         dCircle(c.v, mx, my, isz * 0.30f, 0xFFFFFFFFu);
@@ -571,6 +666,26 @@ void drawGame(Ctx &c, const Rect &ct) {
   btn(c, {ct.x, sy + U(14), ct.w, U(54)}, A_NEWGAME, c.accent, "New game", 20);
 }
 
+
+void drawApps(Ctx &c, const Rect &ct) {
+  title(c, ct, "Apps");
+  dText(c.v, ct.x + 4, ct.y + U(70), FS(15), 0xFFCFD8E6u, "Opens beside Minecraft. Put the game in split-screen first.");
+  const float cw = ct.w / 2.0f, isz = std::min(cw * 0.62f, U(110));
+  for (int i = 0; i < 6; ++i) {
+    const float gx = ct.x + (static_cast<float>(i % 2) + 0.5f) * cw;
+    const float gy = ct.y + U(150) + static_cast<float>(i / 2) * U(150);
+    const Rect ic{gx - isz / 2, gy - isz / 2, isz, isz};
+    dRect(c.v, ic, isz * 0.26f, kLaunch[i].col);
+    dText(c.v, gx, gy + FS(30) * 0.35f, FS(30), 0xFFFFFFFFu, kLaunch[i].mark, -2.0f);
+    dText(c.v, gx, gy + isz / 2 + FS(22), FS(18), 0xFFFFFFFFu, kLaunch[i].label, -2.0f);
+    hot(c, {gx - cw / 2 + 4, gy - isz / 2 - 4, cw - 8, isz + U(38)}, A_LAUNCH + i);
+  }
+  if (nowS() < g_launchMsgUntil) {
+    dRect(c.v, ct.x, ct.y + ct.h - U(46), ct.w, U(40), U(14), 0xE0000000u);
+    dText(c.v, ct.x + ct.w / 2, ct.y + ct.h - U(20), FS(16), 0xFFFFFFFFu, g_launchMsg, -2.0f);
+  }
+}
+
 void drawSettings(Ctx &c, const Rect &ct) {
   title(c, ct, "Settings");
   float y = ct.y + U(76);
@@ -633,6 +748,7 @@ void render() {
       case NOTES: drawNotes(c, ct, t); break;
       case COUNTER: drawCounter(c, ct); break;
       case GAME: drawGame(c, ct); break;
+      case APPS: drawApps(c, ct); break;
       case SETTINGS: drawSettings(c, ct); break;
       default: drawHome(c, ct, t); break;
     }
@@ -654,7 +770,14 @@ void goHome() {
 void doAction(int id) {
   if (id == A_POWER) { stopTyping(); g_open = false; saveState(); return; }
   if (id == A_HOME) { goHome(); return; }
-  if (id >= A_APP && id < A_APP + 6) { g_app = id - A_APP + 1; if (g_app == NOTES) g_noteSel = -1; return; }
+  if (id >= A_LAUNCH && id < A_LAUNCH + 6) {
+    const Launch &L = kLaunch[id - A_LAUNCH];
+    const bool ok = launchApp(L);
+    g_launchMsg = ok ? std::string("Opening ") + L.label + "..." : std::string("Could not open ") + L.label;
+    g_launchMsgUntil = nowS() + 3.0;
+    return;
+  }
+  if (id >= A_APP && id < A_APP + 7) { g_app = id - A_APP + 1; if (g_app == NOTES) g_noteSel = -1; return; }
   if (id >= A_CALC && id < A_CALC + 20) { calcKey(kCalcKeys[id - A_CALC]); return; }
   if (id >= A_NOTE && id < A_NOTE + 5) { g_noteSel = id - A_NOTE; startTyping(); return; }
   switch (id) {
@@ -803,6 +926,7 @@ public:
       std::lock_guard<std::mutex> lock(g_m);
       loadState();
       g_openedAt = nowS();
+      g_vm = context.javaVm();
     }
     using pl::modmenu::ConfigType;
     const bool ok =
