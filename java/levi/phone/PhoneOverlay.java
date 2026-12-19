@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -13,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -23,11 +25,15 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.TextClock;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -38,6 +44,9 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.FileReader;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.net.URLEncoder;
@@ -54,17 +63,22 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+    private static final String MARK = "# defaults-v3";
     private static final String DEFAULT_APPS =
-            "# Virtual Phone apps - one per line:  Name|link|#color\n"
-            + "# link = a website (https://...) or an installed app (app:com.package.name)\n"
-            + "# Long-press a tile on the phone to remove it. The star button adds the current page.\n"
+            "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
+            + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
+            + "# add |desktop at the end to open a site in desktop mode. Long-press a tile to remove it.\n"
+            + MARK + "\n"
+            + "Call|call:|#7C3AED\n"
+            + "Discord|https://discord.com/app|#5865F2|desktop\n"
+            + "Discord App|app:com.discord|#4752C4\n"
             + "YouTube|https://m.youtube.com|#DC2626\n"
             + "YT Music|https://music.youtube.com|#EF4444\n"
             + "Instagram|https://www.instagram.com|#C026D3\n"
             + "ChatGPT|https://chatgpt.com|#10A37F\n"
             + "Google|https://www.google.com|#2563EB\n"
             + "Crunchyroll|https://www.crunchyroll.com|#F97316\n"
-            + "WhatsApp|https://web.whatsapp.com|#16A34A\n"
+            + "WhatsApp|https://web.whatsapp.com|#16A34A|desktop\n"
             + "Spotify|https://open.spotify.com|#15803D\n";
     private static final int[] PALETTE = {0xFF2563EB, 0xFFDB2777, 0xFF16A34A, 0xFFF59E0B, 0xFF7C3AED, 0xFF0891B2, 0xFFEA580C};
 
@@ -78,7 +92,9 @@ public final class PhoneOverlay {
     private static TextView bubble;
     private static WindowManager.LayoutParams blp;
     private static LinearLayout homeBox;
-    private static ScrollView homeScroll;
+    private static FrameLayout homeFrame;
+    private static ImageView homeBg;
+    private static ProgressBar bar;
     private static EditText urlBox;
     private static TextView titleTv;
     private static WebView web;
@@ -86,9 +102,10 @@ public final class PhoneOverlay {
     private static WebChromeClient.CustomViewCallback customCb;
 
     private static boolean built, rootAttached, bubbleAttached, minimized, winFocusable, webShown, desktop;
-    private static int sizeIdx = 1;
+    private static int sizeIdx = 1, wallIdx = 0;
     private static String appsPath = "";
     private static volatile String status = "idle";
+    private static File dataDir;
 
     private PhoneOverlay() {}
 
@@ -142,6 +159,33 @@ public final class PhoneOverlay {
         }
     }
 
+    private static int[] realSize() {
+        DisplayMetrics dm = new DisplayMetrics();
+        try { wm.getDefaultDisplay().getRealMetrics(dm); } catch (Throwable t) { dm = ctx.getResources().getDisplayMetrics(); }
+        return new int[]{Math.max(dm.widthPixels, dm.heightPixels), Math.min(dm.widthPixels, dm.heightPixels)};
+    }
+
+    private static void loadPrefs() {
+        try {
+            File f = new File(dataDir, "phone_prefs.txt");
+            if (!f.exists()) return;
+            BufferedReader r = new BufferedReader(new FileReader(f));
+            String l;
+            while ((l = r.readLine()) != null) {
+                if (l.startsWith("size=")) sizeIdx = Math.max(0, Math.min(2, Integer.parseInt(l.substring(5).trim())));
+                if (l.startsWith("wall=")) wallIdx = Math.max(0, Math.min(2, Integer.parseInt(l.substring(5).trim())));
+            }
+            r.close();
+        } catch (Throwable ignored) {}
+    }
+    private static void savePrefs() {
+        try {
+            Writer w = new OutputStreamWriter(new FileOutputStream(new File(dataDir, "phone_prefs.txt")), "UTF-8");
+            w.write("size=" + sizeIdx + "\nwall=" + wallIdx + "\n");
+            w.close();
+        } catch (Throwable ignored) {}
+    }
+
     private static boolean canOverlay() {
         try { return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx); } catch (Throwable t) { return false; }
     }
@@ -163,6 +207,7 @@ public final class PhoneOverlay {
         try {
             if (!ensureCtx()) return;
             if (appsFile != null && !appsFile.isEmpty()) appsPath = appsFile;
+            if (dataDir == null && !appsPath.isEmpty()) { dataDir = new File(appsPath).getParentFile(); loadPrefs(); }
             if (!canOverlay()) { askPermission(); return; }
             if (!built) build();
             if (bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
@@ -170,6 +215,7 @@ public final class PhoneOverlay {
             if (!rootAttached) { wm.addView(root, lp); rootAttached = true; }
             root.setVisibility(View.VISIBLE);
             status = "ready";
+            ui(new Runnable() { @Override public void run() { try { ensureWeb(); } catch (Throwable ignored) {} } });   // warm up the browser so apps open faster
         } catch (Throwable t) {
             status = "error: " + t;
             toast("Phone error: " + t);
@@ -222,7 +268,7 @@ public final class PhoneOverlay {
         TextView v = label(t, 13, Color.WHITE);
         v.setGravity(Gravity.CENTER);
         v.setPadding(px(9), px(4), px(9), px(4));
-        v.setBackground(rounded(0xFF334155, 8));
+        v.setBackground(rounded(0x33FFFFFF, 8));
         v.setOnClickListener(c);
         return v;
     }
@@ -234,16 +280,16 @@ public final class PhoneOverlay {
     }
 
     private static void computeSize() {
-        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
-        int shortSide = Math.min(dm.widthPixels, dm.heightPixels);
-        int longSide = Math.max(dm.widthPixels, dm.heightPixels);
-        float[] frac = {0.62f, 0.82f, 0.96f};
+        int[] sz = realSize();
+        int longSide = sz[0], shortSide = sz[1];
+        float[] frac = {0.66f, 0.82f, 0.94f};
         int h = Math.round(shortSide * frac[sizeIdx]);
-        int w = Math.round(h * 0.58f);
+        h = Math.min(h, shortSide - px(16));
+        int w = Math.round(h * 0.56f);
         lp.width = w;
         lp.height = h;
         if (lp.x == 0 && lp.y == 0) {
-            lp.x = longSide - w - px(14);
+            lp.x = longSide - w - px(18);
             lp.y = Math.max(0, (shortSide - h) / 2);
         }
         lp.x = Math.max(0, Math.min(lp.x, longSide - w));
@@ -255,15 +301,18 @@ public final class PhoneOverlay {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : 2002,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
+        if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         computeSize();
 
         root = new FrameLayout(ctx);
-        GradientDrawable body = rounded(0xFF0B0F18, 20);
-        body.setStroke(px(2), 0xFF4B5563);
+        GradientDrawable body = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF0F172A, 0xFF05070D});
+        body.setCornerRadius(22 * dp);
+        body.setStroke(px(2), 0xFF38BDF8);
         root.setBackground(body);
         root.setPadding(px(4), px(4), px(4), px(4));
 
@@ -275,11 +324,16 @@ public final class PhoneOverlay {
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackground(rounded(0xFF161C2A, 14));
+        GradientDrawable barBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF1E3A8A, 0xFF312E81});
+        barBg.setCornerRadius(14 * dp);
+        bar.setBackground(barBg);
         bar.setPadding(px(8), px(3), px(4), px(3));
-        titleTv = label("Virtual Phone", 12, 0xFFE5E7EB);
+        titleTv = label("Virtual Phone", 12, 0xFFFFFFFF);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(button("\u2013", new View.OnClickListener() { @Override public void onClick(View v) { minimize(); } }), wrap(2, 0, 2, 0));
+        bar.addView(button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 3; savePrefs(); applyWall(); } }), wrap(2, 0, 2, 0));
         bar.addView(button("S", new View.OnClickListener() { @Override public void onClick(View v) { cycleSize(); } }), wrap(2, 0, 2, 0));
         bar.addView(button("x", new View.OnClickListener() { @Override public void onClick(View v) { doHide(); } }), wrap(2, 0, 2, 0));
         bar.setOnTouchListener(new View.OnTouchListener() {
@@ -312,7 +366,7 @@ public final class PhoneOverlay {
         urlBox.setTextColor(Color.WHITE);
         urlBox.setHintTextColor(0xFF94A3B8);
         urlBox.setHint("Search or type a link");
-        urlBox.setBackground(rounded(0xFF1F2937, 10));
+        urlBox.setBackground(rounded(0xFF111827, 10));
         urlBox.setPadding(px(8), px(4), px(8), px(4));
         urlBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlBox.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -334,20 +388,45 @@ public final class PhoneOverlay {
         tb.addView(button("*", new View.OnClickListener() { @Override public void onClick(View v) { addCurrent(); } }), wrap(3, 0, 0, 0));
         tb.addView(button("PC", new View.OnClickListener() { @Override public void onClick(View v) { toggleDesktop(); } }), wrap(3, 0, 0, 0));
         col.addView(tb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bar = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setVisibility(View.INVISIBLE);
+        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(3)));
 
         // content: home grid or web page
         content = new FrameLayout(ctx);
-        content.setBackground(rounded(0xFF111827, 12));
-        homeScroll = new ScrollView(ctx);
+        content.setBackground(rounded(0xFF0B1020, 14));
+        homeFrame = new FrameLayout(ctx);
+        homeBg = new ImageView(ctx);
+        homeBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        homeFrame.addView(homeBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        View dim = new View(ctx);
+        dim.setBackgroundColor(0x44000000);
+        homeFrame.addView(dim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ScrollView sv = new ScrollView(ctx);
+        sv.setVerticalScrollBarEnabled(false);
         homeBox = new LinearLayout(ctx);
         homeBox.setOrientation(LinearLayout.VERTICAL);
-        homeBox.setPadding(px(8), px(10), px(8), px(10));
-        homeScroll.addView(homeBox, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        content.addView(homeScroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        homeBox.setPadding(px(8), px(8), px(8), px(10));
+        sv.addView(homeBox, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        homeFrame.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        content.addView(homeFrame, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         col.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
+        applyWall();
         buildHome();
         built = true;
+    }
+
+    private static void applyWall() {
+        try {
+            if (wallIdx == 0) {
+                Bitmap b = dataDir == null ? null : BitmapFactory.decodeFile(new File(dataDir, "phone_wall.jpg").getPath());
+                if (b != null) { homeBg.setImageBitmap(b); homeBg.setBackground(null); return; }
+            }
+            homeBg.setImageDrawable(null);
+            int[] cols = wallIdx == 2 ? new int[]{0xFF7C2D12, 0xFFBE185D, 0xFF1E1B4B} : new int[]{0xFF0F766E, 0xFF1D4ED8, 0xFF4C1D95};
+            homeBg.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols));
+        } catch (Throwable t) { status = "wallpaper: " + t; }
     }
 
     private static void buildBubble() {
@@ -356,8 +435,12 @@ public final class PhoneOverlay {
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(0xFF2563EB);
-        g.setStroke(px(2), Color.WHITE);
+        g.setStroke(px(2), 0xFF38BDF8);
         bubble.setBackground(g);
+        try {
+            Bitmap ib = BitmapFactory.decodeFile(new File(dataDir, "phone_icon.png").getPath());
+            if (ib != null) { bubble.setBackground(new android.graphics.drawable.BitmapDrawable(ctx.getResources(), ib)); bubble.setText(""); }
+        } catch (Throwable ignored) {}
         blp = new WindowManager.LayoutParams(px(46), px(46),
                 Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : 2002,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -384,8 +467,8 @@ public final class PhoneOverlay {
     }
 
     private static void clampPos() {
-        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
-        int longSide = Math.max(dm.widthPixels, dm.heightPixels), shortSide = Math.min(dm.widthPixels, dm.heightPixels);
+        int[] sz = realSize();
+        int longSide = sz[0], shortSide = sz[1];
         lp.x = Math.max(0, Math.min(lp.x, longSide - lp.width));
         lp.y = Math.max(0, Math.min(lp.y, shortSide - lp.height));
     }
@@ -395,6 +478,8 @@ public final class PhoneOverlay {
         lp.x = 0; lp.y = 0;   // recentre on the right edge
         computeSize();
         try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {}
+        savePrefs();
+        buildHome();
         toast(new String[]{"Small", "Medium", "Large"}[sizeIdx] + " phone");
     }
 
@@ -432,56 +517,152 @@ public final class PhoneOverlay {
     }
 
     // ------------------------------------------------------------ home screen (apps list from a text file)
-    private static final class AppItem { String name, link; int color; }
+    private static final class AppItem { String name, link; int color; boolean desktop; }
 
-    private static List<AppItem> readApps() {
+    private static List<AppItem> parseApps(String text) {
         List<AppItem> out = new ArrayList<AppItem>();
-        try {
-            File f = new File(appsPath);
-            if (!f.exists()) {
-                File p = f.getParentFile();
-                if (p != null) p.mkdirs();
-                Writer w = new OutputStreamWriter(new FileOutputStream(f), "UTF-8");
-                w.write(DEFAULT_APPS);
-                w.close();
+        for (String line : text.split("\n")) {
+            line = line.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] p = line.split("\\|");
+            if (p.length < 2) continue;
+            AppItem a = new AppItem();
+            a.name = p[0].trim();
+            a.link = p[1].trim();
+            a.color = PALETTE[Math.abs(a.name.hashCode()) % PALETTE.length];
+            for (int i = 2; i < p.length; i++) {
+                String q = p[i].trim();
+                if (q.equalsIgnoreCase("desktop")) a.desktop = true;
+                else { try { a.color = Color.parseColor(q); } catch (Throwable ignored) {} }
             }
-            BufferedReader r = new BufferedReader(new FileReader(f));
-            String line;
-            while ((line = r.readLine()) != null) {
-                line = line.trim();
-                if (line.isEmpty() || line.startsWith("#")) continue;
-                String[] p = line.split("\\|");
-                if (p.length < 2) continue;
-                AppItem a = new AppItem();
-                a.name = p[0].trim();
-                a.link = p[1].trim();
-                a.color = PALETTE[Math.abs(a.name.hashCode()) % PALETTE.length];
-                if (p.length > 2) { try { a.color = Color.parseColor(p[2].trim()); } catch (Throwable ignored) {} }
-                out.add(a);
-            }
-            r.close();
-        } catch (Throwable t) {
-            status = "apps file: " + t;
+            out.add(a);
         }
         return out;
+    }
+
+    private static String readAll(File f) throws Exception {
+        BufferedReader r = new BufferedReader(new FileReader(f));
+        StringBuilder sb = new StringBuilder();
+        String l;
+        while ((l = r.readLine()) != null) sb.append(l).append('\n');
+        r.close();
+        return sb.toString();
+    }
+
+    private static void writeText(File f, String t) throws Exception {
+        File p = f.getParentFile();
+        if (p != null) p.mkdirs();
+        Writer w = new OutputStreamWriter(new FileOutputStream(f), "UTF-8");
+        w.write(t);
+        w.close();
+    }
+
+    private static List<AppItem> readApps() {
+        try {
+            File f = new File(appsPath);
+            String text = f.exists() ? readAll(f) : "";
+            if (!text.contains(MARK)) {   // first run, or an older default list: write the new defaults and keep the user's own extras
+                StringBuilder sb = new StringBuilder(DEFAULT_APPS);
+                List<AppItem> defs = parseApps(DEFAULT_APPS);
+                for (AppItem o : parseApps(text)) {
+                    boolean dup = false;
+                    for (AppItem d : defs) if (d.name.equalsIgnoreCase(o.name) || d.link.equals(o.link)) dup = true;
+                    if (!dup) sb.append(o.name).append('|').append(o.link).append('|').append(String.format("#%06X", o.color & 0xFFFFFF)).append(o.desktop ? "|desktop" : "").append('\n');
+                }
+                text = sb.toString();
+                writeText(f, text);
+            }
+            return parseApps(text);
+        } catch (Throwable t) {
+            status = "apps file: " + t;
+            return parseApps(DEFAULT_APPS);
+        }
     }
 
     private static void writeApps(List<AppItem> items) {
         try {
             StringBuilder sb = new StringBuilder();
-            String[] head = DEFAULT_APPS.split("\n");
-            for (String h : head) if (h.startsWith("#")) sb.append(h).append('\n');
-            for (AppItem a : items) sb.append(a.name).append('|').append(a.link).append('|').append(String.format("#%06X", a.color & 0xFFFFFF)).append('\n');
-            Writer w = new OutputStreamWriter(new FileOutputStream(new File(appsPath)), "UTF-8");
-            w.write(sb.toString());
-            w.close();
+            for (String h : DEFAULT_APPS.split("\n")) if (h.startsWith("#")) sb.append(h).append('\n');
+            for (AppItem a : items) sb.append(a.name).append('|').append(a.link).append('|').append(String.format("#%06X", a.color & 0xFFFFFF)).append(a.desktop ? "|desktop" : "").append('\n');
+            writeText(new File(appsPath), sb.toString());
         } catch (Throwable t) { status = "apps file: " + t; }
+    }
+
+    private static String hostOf(String link) {
+        try { String h = Uri.parse(link).getHost(); return h == null ? "" : h; } catch (Throwable t) { return ""; }
+    }
+
+    /** Real icons: installed apps use their own icon, websites use their favicon (downloaded once, then cached on disk). */
+    private static void loadIcon(final AppItem a, final ImageView iv, final TextView letter) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                Bitmap bm = null;
+                try {
+                    if (a.link.startsWith("app:")) {
+                        android.graphics.drawable.Drawable d = ctx.getPackageManager().getApplicationIcon(a.link.substring(4).trim());
+                        bm = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+                        android.graphics.Canvas c = new android.graphics.Canvas(bm);
+                        d.setBounds(0, 0, 96, 96);
+                        d.draw(c);
+                    } else if (a.link.startsWith("http")) {
+                        String host = hostOf(a.link);
+                        File dir = new File(dataDir, "icons");
+                        dir.mkdirs();
+                        File f = new File(dir, host + ".png");
+                        if (!f.exists() || f.length() < 200) {
+                            HttpURLConnection c = (HttpURLConnection) new URL("https://www.google.com/s2/favicons?domain=" + host + "&sz=128").openConnection();
+                            c.setConnectTimeout(8000);
+                            c.setReadTimeout(8000);
+                            InputStream in = c.getInputStream();
+                            FileOutputStream out = new FileOutputStream(f);
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            out.close();
+                            in.close();
+                        }
+                        bm = BitmapFactory.decodeFile(f.getPath());
+                    }
+                } catch (Throwable ignored) {}
+                if (bm == null || bm.getWidth() < 24) return;
+                final Bitmap fin = bm;
+                ui(new Runnable() {
+                    @Override public void run() {
+                        iv.setImageBitmap(fin);
+                        iv.setVisibility(View.VISIBLE);
+                        letter.setVisibility(View.GONE);
+                    }
+                });
+            }
+        }).start();
     }
 
     private static void buildHome() {
         homeBox.removeAllViews();
+        // clock widget
+        TextClock clk = new TextClock(ctx);
+        clk.setFormat12Hour("h:mm");
+        clk.setFormat24Hour("HH:mm");
+        clk.setTextSize(36);
+        clk.setTextColor(Color.WHITE);
+        clk.setShadowLayer(6, 0, 2, 0xFF000000);
+        clk.setGravity(Gravity.CENTER);
+        homeBox.addView(clk, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextClock dt = new TextClock(ctx);
+        dt.setFormat12Hour("EEEE, d MMM");
+        dt.setFormat24Hour("EEEE, d MMM");
+        dt.setTextSize(11);
+        dt.setTextColor(0xFFE2E8F0);
+        dt.setShadowLayer(4, 0, 1, 0xFF000000);
+        dt.setGravity(Gravity.CENTER);
+        homeBox.addView(dt, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View gap = new View(ctx);
+        homeBox.addView(gap, new LinearLayout.LayoutParams(1, px(10)));
+
         final List<AppItem> apps = readApps();
         final int cols = 3;
+        final int tileW = Math.max(px(60), (lp.width - px(24)) / cols);
+        final int icon = Math.min(px(54), tileW - px(16));
         LinearLayout row = null;
         for (int i = 0; i < apps.size(); i++) {
             if (i % cols == 0) {
@@ -494,14 +675,28 @@ public final class PhoneOverlay {
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER_HORIZONTAL);
             tile.setPadding(px(2), px(6), px(2), px(6));
-            TextView icon = label(a.name.isEmpty() ? "?" : a.name.substring(0, 1).toUpperCase(), 22, Color.WHITE);
-            icon.setGravity(Gravity.CENTER);
-            icon.setBackground(rounded(a.color, 14));
-            tile.addView(icon, new LinearLayout.LayoutParams(px(48), px(48)));
-            TextView nm = label(a.name, 10, 0xFFE5E7EB);
+            FrameLayout ic = new FrameLayout(ctx);
+            ic.setBackground(rounded(0xCCFFFFFF, 15));
+            TextView letter = label(a.name.isEmpty() ? "?" : a.name.substring(0, 1).toUpperCase(), 22, Color.WHITE);
+            letter.setGravity(Gravity.CENTER);
+            letter.setBackground(rounded(a.color, 15));
+            ic.addView(letter, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            ImageView iv = new ImageView(ctx);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setPadding(px(8), px(8), px(8), px(8));
+            iv.setVisibility(View.GONE);
+            ic.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            tile.addView(ic, new LinearLayout.LayoutParams(icon, icon));
+            TextView nm = label(a.name, 10, Color.WHITE);
             nm.setGravity(Gravity.CENTER);
             nm.setSingleLine(true);
-            tile.addView(nm, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            nm.setShadowLayer(4, 0, 1, 0xFF000000);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(tileW - px(4), ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.topMargin = px(3);
+            tile.addView(nm, nlp);
+            if (a.link.startsWith("call:")) { letter.setText("\u260E"); letter.setTextSize(24); }
+            else loadIcon(a, iv, letter);
             tile.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { launch(a); } });
             tile.setOnLongClickListener(new View.OnLongClickListener() {
                 @Override public boolean onLongClick(View v) {
@@ -515,18 +710,32 @@ public final class PhoneOverlay {
             });
             row.addView(tile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
-        if (row != null) {   // pad the last row so tiles keep their width
+        if (row != null) {
             int rem = apps.size() % cols;
             if (rem != 0) for (int k = rem; k < cols; k++) row.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
         }
-        TextView hint = label("Tap an app. Long-press to remove. Open a site, then tap * to add it here. Edit phone_apps.txt for app:com.package shortcuts.", 9, 0xFF94A3B8);
-        hint.setPadding(px(6), px(12), px(6), 0);
+        TextView hint = label("Long-press removes a tile. Open a site and tap * to add it. Edit phone_apps.txt for more.", 9, 0xFFCBD5E1);
+        hint.setShadowLayer(3, 0, 1, 0xFF000000);
+        hint.setPadding(px(6), px(10), px(6), 0);
         homeBox.addView(hint);
     }
 
     private static void launch(AppItem a) {
         if (a.link.startsWith("app:")) { launchPackage(a.link.substring(4).trim(), a.name); return; }
-        openUrl(a.link);
+        if (a.link.startsWith("call:")) { openCall(); return; }
+        openUrl(a.link, a.desktop);
+    }
+
+    private static void openCall() {
+        try {
+            File f = new File(dataDir, "phone_call.html");
+            if (!f.exists()) { toast("Call page missing"); return; }
+            showWeb(true);
+            applyUa(false);
+            titleTv.setText("Avatar Call");
+            urlBox.setText("");
+            web.loadDataWithBaseURL("https://levi-call.app/", readAll(f), "text/html", "UTF-8", null);
+        } catch (Throwable t) { toast("Call error: " + t); }
     }
 
     private static void launchPackage(String pkg, String name) {
@@ -551,6 +760,7 @@ public final class PhoneOverlay {
         showWeb(false);
         titleTv.setText("Virtual Phone");
         urlBox.setText("");
+        if (bar != null) bar.setVisibility(View.INVISIBLE);
     }
 
     private static void goBack() {
@@ -581,6 +791,7 @@ public final class PhoneOverlay {
     private static void ensureWeb() {
         if (web != null) return;
         web = new WebView(ctx);
+        web.setBackgroundColor(0xFF0B1020);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -610,7 +821,15 @@ public final class PhoneOverlay {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
-            @Override public void onReceivedTitle(WebView v, String t) { if (webShown && t != null) titleTv.setText(t); }
+            @Override public void onReceivedTitle(WebView v, String t) { if (webShown && t != null && !t.startsWith("about:")) titleTv.setText(t); }
+            @Override public void onProgressChanged(WebView v, int p) {
+                if (bar == null) return;
+                bar.setProgress(p);
+                bar.setVisibility(p < 100 && webShown ? View.VISIBLE : View.INVISIBLE);
+            }
+            @Override public void onPermissionRequest(final PermissionRequest req) {
+                ui(new Runnable() { @Override public void run() { try { req.grant(req.getResources()); } catch (Throwable ignored) {} } });
+            }
             @Override public void onShowCustomView(View view, CustomViewCallback cb) {
                 if (customView != null) { cb.onCustomViewHidden(); return; }
                 customView = view; customCb = cb;
@@ -632,7 +851,7 @@ public final class PhoneOverlay {
         webShown = on;
         if (on) ensureWeb();
         if (web != null) web.setVisibility(on ? View.VISIBLE : View.GONE);
-        homeScroll.setVisibility(on ? View.GONE : View.VISIBLE);
+        homeFrame.setVisibility(on ? View.GONE : View.VISIBLE);
     }
 
     private static String normalize(String s) {
@@ -644,18 +863,25 @@ public final class PhoneOverlay {
         try { return "https://www.google.com/search?q=" + URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return null; }
     }
 
-    private static void openUrl(String u) {
+    private static void applyUa(boolean pc) {
+        desktop = pc;
+        if (web != null) web.getSettings().setUserAgentString(pc ? UA_DESKTOP : UA);
+    }
+
+    private static void openUrl(String u) { openUrl(u, false); }
+
+    private static void openUrl(String u, boolean pc) {
         String n = normalize(u);
         if (n == null) return;
         showWeb(true);
+        applyUa(pc);
         urlBox.setText(n);
         web.loadUrl(n);
     }
 
     private static void toggleDesktop() {
         if (web == null) { toast("Open a website first"); return; }
-        desktop = !desktop;
-        web.getSettings().setUserAgentString(desktop ? UA_DESKTOP : UA);
+        applyUa(!desktop);
         web.reload();
         toast(desktop ? "Desktop site" : "Mobile site");
     }

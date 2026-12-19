@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "phone_assets.h"
 #include "phone_dex.h"
 #include "phone_icon.h"
 
@@ -783,6 +784,18 @@ void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
   JNIEnv *env = es.env;
   if (!env) return;
   const std::string apps = g_dir + "/phone_apps.txt";
+  if (which == 0 || which == 2) {   // make sure the wallpaper, call page and icon are on disk
+    auto put = [&](const char *name, const unsigned char *d, unsigned int n) {
+      const std::string path = g_dir + "/" + name;
+      std::error_code ec;
+      if (std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) == n) return;
+      std::ofstream f(path, std::ios::binary | std::ios::trunc);
+      f.write(reinterpret_cast<const char *>(d), static_cast<std::streamsize>(n));
+    };
+    put("phone_wall.jpg", kWallJpg, kWallJpgLen);
+    put("phone_call.html", kCallHtml, kCallHtmlLen);
+    put("phone_icon.png", kBubbleIcon, kBubbleIconLen);
+  }
   if (which == 1 || which == 3) env->CallStaticVoidMethod(g_jb.ovCls, which == 1 ? g_jb.oHide : g_jb.oDestroy);
   else {
     jstring js = toJ(env, apps);

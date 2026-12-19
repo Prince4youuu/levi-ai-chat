@@ -1,0 +1,136 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Avatar Call</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:radial-gradient(120% 80% at 50% 0%,#1b2a4a 0%,#0b0f1a 60%);color:#e5e7eb;font:14px/1.3 system-ui,sans-serif}
+#setup,#room{position:absolute;inset:0;padding:14px;overflow:auto}
+h1{font-size:18px;margin:4px 0 2px}p.sub{margin:0 0 12px;color:#94a3b8;font-size:12px}
+label{display:block;font-size:11px;color:#94a3b8;margin:10px 0 4px}
+input{width:100%;padding:10px 12px;border-radius:12px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px;outline:none}
+input:focus{border-color:#38bdf8}
+button{border:0;border-radius:12px;padding:11px 14px;font-size:14px;font-weight:600;color:#fff;background:#2563eb}
+button.big{width:100%;margin-top:16px;background:linear-gradient(90deg,#2563eb,#7c3aed)}
+button.red{background:#dc2626}button.gray{background:#334155}
+#err{color:#fca5a5;font-size:12px;margin-top:10px;min-height:16px}
+#bar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
+#code{font-size:12px;color:#94a3b8}
+#grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.tile{position:relative;border-radius:16px;padding:12px 8px 8px;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.08);text-align:center;transition:.12s}
+.tile img{width:84px;height:84px;image-rendering:pixelated;border-radius:10px;display:block;margin:0 auto 6px;background:#1e293b}
+.tile .n{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.talk{border-color:#4ade80;background:rgba(74,222,128,.14);box-shadow:0 0 18px rgba(74,222,128,.45)}
+.tile.talk img{animation:bob .38s ease-in-out infinite}
+.tile.muted .n:after{content:" (muted)";color:#f87171}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.lvl{height:4px;border-radius:2px;background:#1e293b;margin-top:6px;overflow:hidden}.lvl i{display:block;height:100%;width:0;background:#4ade80}
+#ctl{display:flex;gap:8px;margin-top:14px}#ctl button{flex:1}
+#st{font-size:11px;color:#94a3b8;margin-top:10px;text-align:center}
+</style></head><body>
+<div id="setup">
+  <h1>Avatar Call</h1>
+  <p class="sub">Voice room. Friends see your Minecraft head, never your face. No camera is used.</p>
+  <label>Minecraft name (for your skin head)</label><input id="name" maxlength="16" autocomplete="off" placeholder="Steve">
+  <label>Room code (friends type the same code)</label><input id="roomc" maxlength="20" autocomplete="off" placeholder="smp123">
+  <button class="big" id="join">Join call</button>
+  <div id="err"></div>
+</div>
+<div id="room" style="display:none">
+  <div id="bar"><div><b id="rt">Room</b><div id="code"></div></div><button class="red" id="leave">Leave</button></div>
+  <div id="grid"></div>
+  <div id="ctl"><button class="gray" id="mute">Mute</button></div>
+  <div id="st"></div>
+</div>
+<script>
+var $=function(i){return document.getElementById(i)};
+var me={name:'',room:'',id:'',peer:null,stream:null},isHost=false,roster={},conns={},calls={},tiles={},ac=null,raf=0,muted=false;
+try{var s=JSON.parse(localStorage.getItem('lc')||'{}');$('name').value=s.n||'';$('roomc').value=s.r||'';}catch(e){}
+function err(m){$('err').textContent=m||''}
+function st(m){$('st').textContent=m||''}
+function skin(n){return 'https://mc-heads.net/avatar/'+encodeURIComponent(n||'MHF_Steve')+'/96'}
+function addTile(id,name,self){
+  if(tiles[id]){tiles[id].n.textContent=name;return}
+  var d=document.createElement('div');d.className='tile';
+  var im=document.createElement('img');im.src=skin(name);im.onerror=function(){im.onerror=null;im.src=skin('MHF_Steve')};
+  var n=document.createElement('div');n.className='n';n.textContent=name+(self?' (you)':'');
+  var l=document.createElement('div');l.className='lvl';var li=document.createElement('i');l.appendChild(li);
+  d.appendChild(im);d.appendChild(n);d.appendChild(l);$('grid').appendChild(d);
+  tiles[id]={el:d,n:n,bar:li,an:null,data:null};
+}
+function watch(id,stream){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();var src=ac.createMediaStreamSource(stream);var an=ac.createAnalyser();an.fftSize=512;src.connect(an);
+  if(tiles[id]){tiles[id].an=an;tiles[id].data=new Uint8Array(an.fftSize)}}catch(e){}
+}
+function loop(){
+  for(var id in tiles){var t=tiles[id];if(!t.an)continue;t.an.getByteTimeDomainData(t.data);var s=0;for(var i=0;i<t.data.length;i++){var v=(t.data[i]-128)/128;s+=v*v}
+    var r=Math.sqrt(s/t.data.length);var on=r>0.035&&!(id===me.id&&muted);t.el.classList.toggle('talk',on);t.bar.style.width=Math.min(100,r*500)+'%'}
+  raf=requestAnimationFrame(loop);
+}
+function attach(id,stream){
+  var a=new Audio();a.srcObject=stream;a.autoplay=true;a.play&&a.play().catch(function(){});calls[id]=calls[id]||{};calls[id].audio=a;watch(id,stream);
+}
+function removePeer(id){
+  if(tiles[id]){tiles[id].el.remove();delete tiles[id]}
+  if(calls[id]){try{calls[id].call&&calls[id].call.close()}catch(e){};try{calls[id].audio&&(calls[id].audio.srcObject=null)}catch(e){};delete calls[id]}
+}
+function callPeer(id){
+  if(calls[id]&&calls[id].call)return;
+  var c=me.peer.call(id,me.stream);calls[id]=calls[id]||{};calls[id].call=c;
+  c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){removePeer(id)});c.on('error',function(){});
+}
+function applyRoster(list){
+  roster=list;
+  for(var id in list){if(id===me.id)continue;addTile(id,list[id],false);if(me.id>id)callPeer(id)}
+  for(var t in tiles){if(t!==me.id&&!(t in list))removePeer(t)}
+  st(Object.keys(list).length+' in room');
+}
+function broadcast(){for(var id in conns){try{conns[id].send({t:'roster',list:roster})}catch(e){}}applyRoster(roster)}
+function common(p){
+  p.on('call',function(c){c.answer(me.stream);calls[c.peer]=calls[c.peer]||{};calls[c.peer].call=c;
+    c.on('stream',function(rs){if(!tiles[c.peer])addTile(c.peer,roster[c.peer]||'player',false);attach(c.peer,rs)});c.on('close',function(){removePeer(c.peer)})});
+  p.on('disconnected',function(){try{p.reconnect()}catch(e){}});
+}
+function enter(){
+  $('setup').style.display='none';$('room').style.display='block';$('rt').textContent='Room: '+me.room;$('code').textContent='Friends join with this code';
+  addTile(me.id,me.name,true);watch(me.id,me.stream);cancelAnimationFrame(raf);loop();
+}
+function becomeHost(hostId){
+  var p=new Peer(hostId);
+  p.on('open',function(id){me.peer=p;me.id=id;isHost=true;roster={};roster[id]=me.name;common(p);enter();applyRoster(roster);
+    p.on('connection',function(c){
+      c.on('data',function(d){if(d&&d.t==='hello'){roster[d.id]=d.name;conns[d.id]=c;broadcast()}});
+      c.on('close',function(){for(var k in conns){if(conns[k]===c){delete conns[k];delete roster[k];removePeer(k)}}broadcast()});
+    });
+  });
+  p.on('error',function(e){if(e.type==='unavailable-id'){joinGuest(hostId)}else{err('Connection problem: '+e.type);back()}});
+}
+function joinGuest(hostId){
+  var p=new Peer();
+  p.on('open',function(id){me.peer=p;me.id=id;isHost=false;common(p);enter();
+    var c=p.connect(hostId);
+    c.on('open',function(){c.send({t:'hello',id:id,name:me.name})});
+    c.on('data',function(d){if(d&&d.t==='roster')applyRoster(d.list)});
+    c.on('close',function(){st('Host left the room. Leave and join again.')});
+  });
+  p.on('error',function(e){if(e.type!=='peer-unavailable'){err('Connection problem: '+e.type)}else{err('Room host not found')}});
+}
+function back(){
+  cancelAnimationFrame(raf);
+  try{me.peer&&me.peer.destroy()}catch(e){}
+  try{me.stream&&me.stream.getTracks().forEach(function(t){t.stop()})}catch(e){}
+  for(var id in tiles){tiles[id].el.remove()}tiles={};calls={};conns={};roster={};me.peer=null;
+  $('room').style.display='none';$('setup').style.display='block';
+}
+$('join').onclick=function(){
+  var n=$('name').value.trim().replace(/[^A-Za-z0-9_]/g,'');var r=$('roomc').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+  if(!n){err('Type your Minecraft name');return}if(!r){err('Type a room code');return}
+  err('Starting microphone...');me.name=n;me.room=r;try{localStorage.setItem('lc',JSON.stringify({n:n,r:r}))}catch(e){}
+  navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false}).then(function(s){
+    me.stream=s;err('Connecting...');becomeHost('lc-'+r+'-host');
+  }).catch(function(e){err('Microphone blocked. Allow Microphone for this app in Android settings. ('+(e&&e.name)+')')});
+};
+$('leave').onclick=back;
+$('mute').onclick=function(){muted=!muted;me.stream.getAudioTracks().forEach(function(t){t.enabled=!muted});$('mute').textContent=muted?'Unmute':'Mute';if(tiles[me.id])tiles[me.id].el.classList.toggle('muted',muted)};
+</script></body></html>
