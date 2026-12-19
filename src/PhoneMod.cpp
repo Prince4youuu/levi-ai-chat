@@ -15,12 +15,15 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "phone_icon.h"
 
 #include <pl/Mod.hpp>
 #include <pl/Input.hpp>
@@ -946,7 +949,7 @@ public:
         .moduleId(kModuleId)
         .label("Phone")
         .behavior(pl::modmenu::ButtonBehavior::Click)
-        .svgIcon(kIconSvg, true)
+        .pngIcon(std::span<const unsigned char>(kPhoneIconPng, sizeof(kPhoneIconPng)), true)
         .onEvent([](std::string_view, pl::modmenu::ButtonEvent ev, float) {
           if (ev == pl::modmenu::ButtonEvent::Click) {
             std::lock_guard<std::mutex> lock(g_m);
