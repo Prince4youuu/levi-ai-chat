@@ -1422,6 +1422,8 @@ public:
         .label("Phone")
         .behavior(pl::modmenu::ButtonBehavior::Click)
         .pngIcon(std::span<const unsigned char>(kPhoneIconPng, sizeof(kPhoneIconPng)), true)
+        .sizeScale(1.0f, 1.0f)
+        .styleColors(0x01000000u, 0x30FFFFFFu, 0x01000000u)
         .onEvent([](std::string_view, pl::modmenu::ButtonEvent ev, float) {
           if (ev == pl::modmenu::ButtonEvent::Click) {
             std::lock_guard<std::mutex> lock(g_m);
