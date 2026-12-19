@@ -80,3 +80,18 @@ jobs:
         with:
           name: buddy-levipack
           path: dist/buddy.levipack
+
+      - name: Package Virtual Phone
+        run: |
+          mkdir -p dist/phone
+          cp build/out/liblevi_phone.so dist/phone/
+          cp manifest_phone.json dist/phone/manifest.json
+          cd dist/phone
+          zip -r ../virtual-phone.levipack manifest.json liblevi_phone.so
+          cd ..
+          unzip -l virtual-phone.levipack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtual-phone-levipack
+          path: dist/virtual-phone.levipack

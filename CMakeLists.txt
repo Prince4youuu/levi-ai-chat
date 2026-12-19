@@ -123,3 +123,20 @@ target_link_options(levi_buddy PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(levi_buddy PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
     
+
+# ---- fifth pack: Virtual Phone ----
+add_library(levi_phone SHARED src/PhoneMod.cpp)
+target_include_directories(levi_phone PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include")
+target_compile_definitions(levi_phone PRIVATE FMT_HEADER_ONLY=1)
+target_compile_options(levi_phone PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(levi_phone PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(levi_phone PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(levi_phone PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(levi_phone PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
