@@ -173,6 +173,26 @@ public final class PhoneOverlay {
     // ------------------------------------------------------------ public API (any thread)
     public static String status() { return status; }
 
+    /** Toggle the separate "Virtual Phone Pro" app (real apps via Shizuku): localhost trigger first, then a service intent. */
+    public static void openPro() {
+        if (!ensureCtx()) return;
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                java.net.Socket sk = new java.net.Socket();
+                sk.connect(new java.net.InetSocketAddress("127.0.0.1", 47831), 600);
+                sk.getOutputStream().write("TOGGLE\n".getBytes("UTF-8"));
+                sk.getOutputStream().flush();
+                sk.close();
+                return;
+            } catch (Throwable ignored) {}
+            try {
+                Intent i = new Intent("levi.TOGGLE");
+                i.setClassName("com.levi.vphone", "com.levi.vphone.PhoneService");
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
+            } catch (Throwable t) { toast("Open the Virtual Phone Pro app once (Open the phone), then use this button"); }
+        } }).start();
+    }
+
     /** Show the phone (builds it the first time). */
     public static void show(final String appsFile) { ui(new Runnable() { @Override public void run() { doShow(appsFile); } }); }
     public static void hide() { ui(new Runnable() { @Override public void run() { doHide(); } }); }

@@ -18,7 +18,7 @@
             </intent-filter>
         </activity>
 
-        <service android:name=".PhoneService" android:exported="false" />
+        <service android:name=".PhoneService" android:exported="true" />
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

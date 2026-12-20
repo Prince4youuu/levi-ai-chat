@@ -509,7 +509,7 @@ struct Jb {
   jobject buf = nullptr;
   jobject loader = nullptr;
   jclass ovCls = nullptr;
-  jmethodID oShow = nullptr, oHide = nullptr, oToggle = nullptr, oDestroy = nullptr;
+  jmethodID oShow = nullptr, oHide = nullptr, oToggle = nullptr, oDestroy = nullptr, oPro = nullptr;
   bool ok = false, started = false, ovOk = false;
   jmethodID mStart = nullptr, mLoad = nullptr, mBack = nullptr, mFwd = nullptr, mReload = nullptr, mTap = nullptr, mScroll = nullptr,
             mText = nullptr, mDel = nullptr, mEnter = nullptr, mActive = nullptr, mDesktop = nullptr, mFrame = nullptr, mTitle = nullptr,
@@ -771,6 +771,7 @@ bool overlayEnsure() {
     g_jb.oHide = env->GetStaticMethodID(g_jb.ovCls, "hide", "()V"); clr();
     g_jb.oToggle = env->GetStaticMethodID(g_jb.ovCls, "toggle", "(Ljava/lang/String;)V"); clr();
     g_jb.oDestroy = env->GetStaticMethodID(g_jb.ovCls, "destroy", "()V"); clr();
+    g_jb.oPro = env->GetStaticMethodID(g_jb.ovCls, "openPro", "()V"); clr();
     if (!g_jb.oShow || !g_jb.oHide || !g_jb.oToggle || !g_jb.oDestroy) { g_brErr = "Overlay methods missing"; break; }
     g_jb.ovOk = true;
     ok = true;
@@ -805,6 +806,13 @@ void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
     env->DeleteLocalRef(js);
   }
   takeExc(env);
+}
+void overlayPro() {
+  if (!overlayEnsure() || !g_jb.oPro) return;
+  EnvScope es;
+  if (!es.env) return;
+  es.env->CallStaticVoidMethod(g_jb.ovCls, g_jb.oPro);
+  takeExc(es.env);
 }
 void overlayShow() { overlayCall(0); }
 void overlayHide() { if (g_jb.ovOk) overlayCall(1); }
@@ -1433,6 +1441,14 @@ public:
             else if (g_open) { stopTyping(); g_open = false; }
             else { g_open = true; g_sentEmpty = false; }
           }
+        })
+        .registerButton();
+    (void)pl::modmenu::ButtonBuilder("levi_phone.btn_pro", "Phone Pro (real apps)")
+        .moduleId(kModuleId)
+        .label("Pro")
+        .behavior(pl::modmenu::ButtonBehavior::Click)
+        .onEvent([](std::string_view, pl::modmenu::ButtonEvent ev, float) {
+          if (ev == pl::modmenu::ButtonEvent::Click) overlayPro();
         })
         .registerButton();
     pl::input::registerTouchCallback(onTouch);

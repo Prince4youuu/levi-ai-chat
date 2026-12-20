@@ -84,14 +84,49 @@ public class PhoneService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
 
+    private boolean hidden;
+    private java.net.ServerSocket server;
+
+    private void toggleVisible() {
+        ui.post(new Runnable() { @Override public void run() {
+            if (root == null) return;
+            hidden = !hidden;
+            root.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+            lp.flags = hidden ? (lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) : (lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+            try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {}
+        } });
+    }
+
+    /** Lets the Levi mod menu button toggle the phone: it connects to 127.0.0.1:47831 and sends TOGGLE. */
+    private void startTrigger() {
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                server = new java.net.ServerSocket(47831, 4, java.net.InetAddress.getByName("127.0.0.1"));
+                while (!server.isClosed()) {
+                    java.net.Socket c = server.accept();
+                    try {
+                        java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream()));
+                        String l = r.readLine();
+                        if (l != null && l.startsWith("TOGGLE")) toggleVisible();
+                    } catch (Throwable ignored) {}
+                    try { c.close(); } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {}
+        } }).start();
+    }
+
     @Override public int onStartCommand(Intent i, int f, int id) {
-        if (root != null) return START_STICKY;
+        if (root != null) {
+            if (i != null && "levi.TOGGLE".equals(i.getAction())) toggleVisible();
+            return START_STICKY;
+        }
         startFg();
         if (!android.provider.Settings.canDrawOverlays(this)) { toast("Allow Display over other apps first"); stopSelf(); return START_NOT_STICKY; }
         dp = getResources().getDisplayMetrics().density;
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         build();
         bindShell();
+        startTrigger();
         return START_STICKY;
     }
 
@@ -192,7 +227,7 @@ public class PhoneService extends Service {
         bar.addView(button("\u25C0", new View.OnClickListener() { @Override public void onClick(View v) { sendKey(KeyEvent.KEYCODE_BACK); } }), wrap(2, 0));
         bar.addView(button("\u2328", new View.OnClickListener() { @Override public void onClick(View v) { toggleKb(); } }), wrap(2, 0));
         bar.addView(button("S", new View.OnClickListener() { @Override public void onClick(View v) { sizeIdx = (sizeIdx + 1) % 3; lp.x = 0; lp.y = 0; computeSize(); try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {} } }), wrap(2, 0));
-        bar.addView(button("x", new View.OnClickListener() { @Override public void onClick(View v) { stopSelf(); } }), wrap(2, 0));
+        bar.addView(button("x", new View.OnClickListener() { @Override public void onClick(View v) { toggleVisible(); } }), wrap(2, 0));
         bar.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, MotionEvent e) {
                 if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { dragX = lp.x; dragY = lp.y; dragRX = e.getRawX(); dragRY = e.getRawY(); }
@@ -408,6 +443,7 @@ public class PhoneService extends Service {
 
     @Override public void onDestroy() {
         super.onDestroy();
+        try { if (server != null) server.close(); } catch (Throwable ignored) {}
         try { if (root != null) wm.removeView(root); } catch (Throwable ignored) {}
         root = null;
         releaseDisplay();
