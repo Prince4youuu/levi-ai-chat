@@ -360,9 +360,9 @@ public final class PhoneOverlay {
         computeSize();
 
         root = new FrameLayout(ctx);
-        GradientDrawable body = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF0F172A, 0xFF05070D});
+        GradientDrawable body = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF153D32, 0xFF071B20});
         body.setCornerRadius(22 * dp);
-        body.setStroke(px(2), 0xFF38BDF8);
+        body.setStroke(px(2), 0xFF9AF2BD);
         root.setBackground(body);
         root.setPadding(px(4), px(4), px(4), px(4));
 
@@ -374,7 +374,7 @@ public final class PhoneOverlay {
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable barBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF1E3A8A, 0xFF312E81});
+        GradientDrawable barBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF1F6B55, 0xFF2C9C75});
         barBg.setCornerRadius(14 * dp);
         bar.setBackground(barBg);
         bar.setPadding(px(8), px(3), px(4), px(3));
@@ -416,7 +416,7 @@ public final class PhoneOverlay {
         urlBox.setTextColor(Color.WHITE);
         urlBox.setHintTextColor(0xFF94A3B8);
         urlBox.setHint("Search or type a link");
-        urlBox.setBackground(rounded(0xFF111827, 10));
+        urlBox.setBackground(rounded(0xFF0B2A25, 10));
         urlBox.setPadding(px(8), px(4), px(8), px(4));
         urlBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlBox.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -445,7 +445,7 @@ public final class PhoneOverlay {
 
         // content: home grid or web page
         content = new FrameLayout(ctx);
-        content.setBackground(rounded(0xFF0B1020, 14));
+        content.setBackground(rounded(0xFF071B20, 14));
         homeFrame = new FrameLayout(ctx);
         homeBg = new ImageView(ctx);
         homeBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -474,7 +474,7 @@ public final class PhoneOverlay {
                 if (b != null) { homeBg.setImageBitmap(b); homeBg.setBackground(null); return; }
             }
             homeBg.setImageDrawable(null);
-            int[] cols = wallIdx == 2 ? new int[]{0xFF7C2D12, 0xFFBE185D, 0xFF1E1B4B} : new int[]{0xFF0F766E, 0xFF1D4ED8, 0xFF4C1D95};
+            int[] cols = wallIdx == 2 ? new int[]{0xFF7C2D12, 0xFFBE185D, 0xFF1E1B4B} : new int[]{0xFF0F766E, 0xFF065F46, 0xFF0B2A25};
             homeBg.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols));
         } catch (Throwable t) { status = "wallpaper: " + t; }
     }
@@ -484,8 +484,8 @@ public final class PhoneOverlay {
         bubble.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(0xFF2563EB);
-        g.setStroke(px(2), 0xFF38BDF8);
+        g.setColor(0xFF2C9C75);
+        g.setStroke(px(2), 0xFF9AF2BD);
         bubble.setBackground(g);
         try {
             Bitmap ib = BitmapFactory.decodeFile(new File(dataDir, "phone_icon.png").getPath());
@@ -778,12 +778,37 @@ public final class PhoneOverlay {
         openUrl(a.link, a.desktop);
     }
 
+    /** WebView getUserMedia fails (NotReadableError) unless the host app really holds RECORD_AUDIO, so ask for it through the game's activity. */
+    private static void askMic() {
+        try {
+            if (Build.VERSION.SDK_INT < 23) return;
+            if (ctx.checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) return;
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object cur = at.getMethod("currentActivityThread").invoke(null);
+            java.lang.reflect.Field f = at.getDeclaredField("mActivities");
+            f.setAccessible(true);
+            java.util.Map<?, ?> m = (java.util.Map<?, ?>) f.get(cur);
+            for (Object rec : m.values()) {
+                java.lang.reflect.Field af = rec.getClass().getDeclaredField("activity");
+                af.setAccessible(true);
+                final android.app.Activity act = (android.app.Activity) af.get(rec);
+                if (act == null) continue;
+                act.runOnUiThread(new Runnable() { @Override public void run() {
+                    try { act.requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 7731); } catch (Throwable ignored) {} } });
+                toast("Allow microphone, then open Call again");
+                return;
+            }
+        } catch (Throwable t) { toast("Mic permission: " + t); }
+    }
+
     private static void openCall() {
         try {
             File f = new File(dataDir, "phone_call.html");
             if (!f.exists()) { toast("Call page missing"); return; }
             showWeb(true);
             applyUa(false);
+            if (zoomBox != null) zoomBox.setVisibility(View.GONE);
+            askMic();
             titleTv.setText("Levi Call");
             urlBox.setText("");
             web.loadDataWithBaseURL("https://levi-call.app/", readAll(f), "text/html", "UTF-8", null);
@@ -796,6 +821,7 @@ public final class PhoneOverlay {
             if (!f.exists()) { toast("Music page missing"); return; }
             showWeb(true);
             applyUa(false);
+            if (zoomBox != null) zoomBox.setVisibility(View.GONE);
             titleTv.setText("SpotyMusic");
             urlBox.setText("");
             web.loadDataWithBaseURL("https://levi-music.app/", readAll(f), "text/html", "UTF-8", null);
@@ -855,7 +881,7 @@ public final class PhoneOverlay {
     private static void ensureWeb() {
         if (web != null) return;
         web = new WebView(ctx);
-        web.setBackgroundColor(0xFF0B1020);
+        web.setBackgroundColor(0xFF071B20);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -997,6 +1023,7 @@ public final class PhoneOverlay {
         if (n == null) return;
         showWeb(true);
         applyUa(pc);
+        if (zoomBox != null) zoomBox.setVisibility(View.VISIBLE);
         urlBox.setText(n);
         web.loadUrl(n);
     }
