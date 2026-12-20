@@ -106,6 +106,48 @@ public final class PhoneOverlay {
     private static View customView;
     private static WebChromeClient.CustomViewCallback customCb;
 
+    private static boolean adBlock = true;
+    private static final String[] AD_HOSTS = {
+        "doubleclick.net","googlesyndication.com","googleadservices.com","adservice.google.com","pagead2.googlesyndication.com",
+        "imasdk.googleapis.com","tpc.googlesyndication.com","googletagservices.com","amazon-adsystem.com","adnxs.com","adsrvr.org",
+        "taboola.com","outbrain.com","criteo.com","criteo.net","pubmatic.com","rubiconproject.com","openx.net","casalemedia.com",
+        "moatads.com","adsafeprotected.com","scorecardresearch.com","advertising.com","adform.net","smartadserver.com","3lift.com",
+        "indexww.com","bidswitch.net","contextweb.com","yieldmo.com","teads.tv","spotxchange.com","springserve.com","adinplay.com",
+        "a-ads.com","popads.net","propellerads.com","exoclick.com","juicyads.com","trafficjunky.net","mgid.com","revcontent.com",
+        "ads.pubmatic.com","applovin.com","unityads.unity3d.com","adcolony.com","inmobi.com","chartboost.com","vungle.com","ads.youtube.com"};
+    private static final String AD_CSS = "ins.adsbygoogle,[id^='google_ads'],[id*='div-gpt-ad'],[class*='adsbygoogle'],iframe[src*='doubleclick'],iframe[src*='googlesyndication'],"
+        + "iframe[src*='/ads/'],.ad-container,.ad-banner,.ad-slot,.advert,.advertisement,[aria-label='Advertisement'],"
+        + "ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,ytd-banner-promo-renderer,#player-ads,.ytp-ad-overlay-container,.ytp-ad-module,"
+        + "ytm-promoted-sparkles-web-renderer,ytm-companion-ad-renderer,.video-ads,.masthead-ad-control,ad-slot-renderer,.ytm-promoted-video-renderer{display:none!important}";
+    private static boolean isAdUrl(String u) {
+        try {
+            Uri x = Uri.parse(u);
+            String h = x.getHost();
+            if (h == null) return false;
+            for (String d : AD_HOSTS) if (h.equals(d) || h.endsWith("." + d)) return true;
+            String path = x.getPath() == null ? "" : x.getPath();
+            if (h.endsWith("youtube.com")) {
+                if (path.startsWith("/pagead/") || path.startsWith("/api/stats/ads") || path.contains("/ptracking") || path.startsWith("/get_midroll_")) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+    private static void applyAdJs() {
+        if (web == null || !adBlock) return;
+        String u = web.getUrl();
+        if (u == null || !u.startsWith("http") || u.contains("levi-call.app")) return;
+        web.evaluateJavascript("(function(){if(window.__lpad)return;window.__lpad=1;"
+            + "var st=document.createElement('style');st.textContent=\"" + AD_CSS.replace("\"", "\\\"") + "\";(document.head||document.documentElement).appendChild(st);"
+            + "if(/youtube\\.com$/.test(location.hostname)){setInterval(function(){try{"
+            + "var pl=document.querySelector('.html5-video-player,#movie_player,.html5-video-player');"
+            + "if(pl&&(pl.classList.contains('ad-showing')||pl.classList.contains('ad-interrupting'))){var v=document.querySelector('video');"
+            + "if(v&&isFinite(v.duration)&&v.duration>0){v.muted=true;v.currentTime=v.duration;v.playbackRate=16;}}"
+            + "var b=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button__text,.ytp-ad-skip-button-container button');if(b)b.click();"
+            + "var c=document.querySelector('.ytp-ad-overlay-close-button');if(c)c.click();"
+            + "}catch(e){}},400);}"
+            + "})()", null);
+    }
+
     private static int vw = 380;
     private static LinearLayout zoomBox;
     private static boolean built, rootAttached, bubbleAttached, minimized, winFocusable, webShown, desktop;
@@ -823,8 +865,15 @@ public final class PhoneOverlay {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String u) {
                 return u == null || !(u.startsWith("http://") || u.startsWith("https://") || u.startsWith("about:"));
             }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest r) {
+                if (adBlock && r != null && r.getUrl() != null && isAdUrl(r.getUrl().toString()))
+                    return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
+                return null;
+            }
+            @Override public void onPageStarted(WebView v, String u, Bitmap fav) { if (v != null) v.evaluateJavascript("window.__lpad=0;", null); }
             @Override public void onPageFinished(WebView v, String u) {
                 applyVw();
+                applyAdJs();
                 if (u != null && !u.startsWith("about:") && !winFocusable) urlBox.setText(u);
                 v.evaluateJavascript(
                         "(function(){if(window.__lp)return;window.__lp=1;"
@@ -838,7 +887,7 @@ public final class PhoneOverlay {
             @Override public void onProgressChanged(WebView v, int p) {
                 if (progBar == null) return;
                 progBar.setProgress(p);
-                if (p >= 25) applyVw();
+                if (p >= 25) { applyVw(); applyAdJs(); }
                 progBar.setVisibility(p < 100 && webShown ? View.VISIBLE : View.INVISIBLE);
             }
             @Override public void onPermissionRequest(final PermissionRequest req) {
@@ -876,6 +925,9 @@ public final class PhoneOverlay {
         zoomBox = new LinearLayout(ctx);
         zoomBox.setOrientation(LinearLayout.VERTICAL);
         zoomBox.addView(button("+", new View.OnClickListener() { @Override public void onClick(View v) { zoom(1); } }), wrap(0, 0, 0, 4));
+        zoomBox.addView(button("AD", new View.OnClickListener() { @Override public void onClick(View v) {
+            adBlock = !adBlock; ((TextView) v).setAlpha(adBlock ? 1f : 0.45f);
+            toast(adBlock ? "Ad block ON" : "Ad block OFF"); if (web != null) web.reload(); } }), wrap(0, 0, 0, 4));
         zoomBox.addView(button("-", new View.OnClickListener() { @Override public void onClick(View v) { zoom(-1); } }), wrap(0, 0, 0, 0));
         for (int i = 0; i < zoomBox.getChildCount(); i++) { View zb = zoomBox.getChildAt(i); zb.setBackground(rounded(0xCC111827, 10)); zb.setPadding(px(12), px(6), px(12), px(6)); ((TextView) zb).setTextSize(16); }
         zoomBox.setAlpha(0.85f);
