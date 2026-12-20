@@ -1,0 +1,41 @@
+name: Build Virtual Phone Pro APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['vphone-app/**', '.github/workflows/app.yml']
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build debug APK
+        working-directory: vphone-app
+        run: |
+          gradle wrapper --gradle-version 8.9 --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          ls -l app/build/outputs/apk/debug/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtual-phone-pro-apk
+          path: vphone-app/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish APK to builds-app branch
+        run: |
+          mkdir -p /tmp/pub
+          cp vphone-app/app/build/outputs/apk/debug/app-debug.apk /tmp/pub/VirtualPhonePro.apk
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git checkout --orphan builds-app
+          git rm -rf . -q || true
+          cp /tmp/pub/VirtualPhonePro.apk .
+          git add VirtualPhonePro.apk
+          git commit -q -m "APK for ${GITHUB_SHA}"
+          git push -f origin builds-app
