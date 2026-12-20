@@ -794,6 +794,7 @@ void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
       f.write(reinterpret_cast<const char *>(d), static_cast<std::streamsize>(n));
     };
     put("phone_wall.jpg", kWallJpg, kWallJpgLen);
+    put("phone_wall2.jpg", kWall2Jpg, kWall2JpgLen);
     put("phone_call.html", kCallHtml, kCallHtmlLen);
     put("phone_music.html", kMusicHtml, kMusicHtmlLen);
     put("phone_store.html", kStoreHtml, kStoreHtmlLen);
@@ -1441,14 +1442,6 @@ public:
             else if (g_open) { stopTyping(); g_open = false; }
             else { g_open = true; g_sentEmpty = false; }
           }
-        })
-        .registerButton();
-    (void)pl::modmenu::ButtonBuilder("levi_phone.btn_pro", "Phone Pro (real apps)")
-        .moduleId(kModuleId)
-        .label("Pro")
-        .behavior(pl::modmenu::ButtonBehavior::Click)
-        .onEvent([](std::string_view, pl::modmenu::ButtonEvent ev, float) {
-          if (ev == pl::modmenu::ButtonEvent::Click) overlayPro();
         })
         .registerButton();
     pl::input::registerTouchCallback(onTouch);

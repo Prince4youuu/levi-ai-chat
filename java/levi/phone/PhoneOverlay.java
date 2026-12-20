@@ -63,7 +63,7 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v9";
+    private static final String MARK = "# defaults-v10";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
@@ -72,7 +72,7 @@ public final class PhoneOverlay {
             + "Call|call:|#7C3AED\n"
             + "SpotyMusic|music:|#1ED760\n"
             + "App Store|store:|#10B981\n"
-            + "Discord|https://discord.com/app|#5865F2|desktop\n"
+            + "Discord|https://discord.com/login|#5865F2|desktop\n"
             + "Discord App|app:com.discord|#4752C4\n"
             + "YouTube|https://m.youtube.com|#DC2626\n"
             + "YT Music|https://music.youtube.com|#EF4444\n"
@@ -254,7 +254,7 @@ public final class PhoneOverlay {
             String l;
             while ((l = r.readLine()) != null) {
                 if (l.startsWith("size=")) sizeIdx = Math.max(0, Math.min(3, Integer.parseInt(l.substring(5).trim())));
-                if (l.startsWith("wall=")) wallIdx = Math.max(0, Math.min(2, Integer.parseInt(l.substring(5).trim())));
+                if (l.startsWith("wall=")) wallIdx = Math.max(0, Math.min(3, Integer.parseInt(l.substring(5).trim())));
             }
             r.close();
         } catch (Throwable ignored) {}
@@ -435,7 +435,7 @@ public final class PhoneOverlay {
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(button("\u2013", new View.OnClickListener() { @Override public void onClick(View v) { minimize(); } }), wrap(2, 0, 2, 0));
-        bar.addView(button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 3; savePrefs(); applyWall(); } }), wrap(2, 0, 2, 0));
+        bar.addView(button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 4; savePrefs(); applyWall(); } }), wrap(2, 0, 2, 0));
         bar.addView(button("S", new View.OnClickListener() { @Override public void onClick(View v) { cycleSize(); } }), wrap(2, 0, 2, 0));
         bar.addView(button("x", new View.OnClickListener() { @Override public void onClick(View v) { doHide(); } }), wrap(2, 0, 2, 0));
         bar.setOnTouchListener(new View.OnTouchListener() {
@@ -521,8 +521,11 @@ public final class PhoneOverlay {
     private static void applyWall() {
         try {
             Bitmap b = null;
-            if (wallIdx == 0 && dataDir != null) b = BitmapFactory.decodeFile(new File(dataDir, "phone_wall.jpg").getPath());
-            wall.set(wallIdx, b);
+            int mode;
+            if (wallIdx <= 1 && dataDir != null) b = BitmapFactory.decodeFile(new File(dataDir, wallIdx == 0 ? "phone_wall.jpg" : "phone_wall2.jpg").getPath());
+            mode = wallIdx == 0 ? 0 : wallIdx == 1 ? 3 : wallIdx == 2 ? 1 : 2;   // 0 girl+petals, 3 girl close-up+orbs, 1 aurora, 2 sunset
+            if (mode <= 3 && (mode == 0 || mode == 3) && b == null) mode = 1;
+            wall.set(mode, b);
         } catch (Throwable t) { status = "wallpaper: " + t; }
     }
 
@@ -546,7 +549,7 @@ public final class PhoneOverlay {
             int w = getWidth(), h = getHeight();
             if (w == 0 || h == 0) return;
             float t = (System.currentTimeMillis() - t0) / 1000f;
-            if (mode == 0 && bmp != null) {
+            if ((mode == 0 || mode == 3) && bmp != null) {
                 float sc = Math.max(w / (float) bmp.getWidth(), h / (float) bmp.getHeight()) * (1.10f + 0.05f * (float) Math.sin(t * 0.25f));
                 m.reset();
                 m.postScale(sc, sc);
@@ -568,8 +571,22 @@ public final class PhoneOverlay {
                 }
             }
             p.setShader(null);
+            if (mode == 0 || mode == 3) {   // soft moving light sweep + slight vignette
+                float sx = (((t * 0.12f) % 1.6f) - 0.3f) * w;
+                p.setShader(new android.graphics.LinearGradient(sx - w * 0.25f, 0, sx + w * 0.25f, h * 0.6f, 0x00FFFFFF, 0x22BFE9FF, android.graphics.Shader.TileMode.MIRROR));
+                c.drawRect(0, 0, w, h, p);
+                p.setShader(new android.graphics.RadialGradient(w / 2f, h / 2f, Math.max(w, h) * 0.75f, 0x00000000, 0x66000000, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+                p.setShader(null);
+            }
             for (int i = 0; i < fx.length; i++) {
-                if (mode == 0) {            // sakura petals
+                if (mode == 3) {            // glowing orbs drifting up
+                    float x = fx[i] * w + (float) Math.sin(t * fs[i] * 0.8f + fp[i]) * 0.05f * w;
+                    float y = (1f - ((fy[i] + t * 0.03f * fs[i]) % 1f)) * h;
+                    float a2 = 0.5f + 0.5f * (float) Math.sin(t * 1.5f * fs[i] + fp[i]);
+                    p.setColor(((int) (0x30 + 0x60 * a2) << 24) | 0x9AF2BD);
+                    c.drawCircle(x, y, (2f + 2.5f * fs[i]) * dp, p);
+                } else if (mode == 0) {     // sakura petals
                     float x = fx[i] * w + (float) Math.sin(t * fs[i] + fp[i]) * 0.04f * w;
                     float y = ((fy[i] + t * 0.05f * fs[i]) % 1f) * h;
                     p.setColor(0xCCFFB7D5);
@@ -672,6 +689,11 @@ public final class PhoneOverlay {
 
     /** Called from page JavaScript when a text field gains / loses focus. */
     public static final class Bridge {
+        @JavascriptInterface public String micStatus() {
+            try { return ctx.checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED ? "granted" : "NOT granted to the game app"; }
+            catch (Throwable t) { return "unknown"; }
+        }
+        @JavascriptInterface public void askMic() { ui(new Runnable() { @Override public void run() { askMic(); } }); }
         private boolean trusted() { return web != null && web.getUrl() != null && web.getUrl().startsWith("https://levi-store.app"); }
         @JavascriptInterface public void getApp(final String pkg) {
             if (!trusted() || pkg == null || !pkg.matches("[A-Za-z0-9_.]{3,80}")) return;
@@ -747,7 +769,7 @@ public final class PhoneOverlay {
                 StringBuilder sb = new StringBuilder(DEFAULT_APPS);
                 List<AppItem> defs = parseApps(DEFAULT_APPS);
                 for (AppItem o : parseApps(text)) {
-                    boolean dup = o.link.equals("setup:") || o.link.equals("app:com.instagram.android") || o.link.equals("app:com.google.android.youtube")
+                    boolean dup = o.link.equals("https://discord.com/app") || o.link.equals("setup:") || o.link.equals("app:com.instagram.android") || o.link.equals("app:com.google.android.youtube")
                             || o.link.equals("app:com.whatsapp") || o.link.equals("app:com.spotify.music") || o.link.equals("app:org.telegram.messenger");   // removed tiles
                     for (AppItem d : defs) if (d.name.equalsIgnoreCase(o.name) || d.link.equals(o.link)) dup = true;
                     if (!dup) sb.append(o.name).append('|').append(o.link).append('|').append(String.format("#%06X", o.color & 0xFFFFFF)).append(o.desktop ? "|desktop" : "").append('\n');
@@ -919,7 +941,6 @@ public final class PhoneOverlay {
             if (Build.VERSION.SDK_INT < 23) return;
             final java.util.ArrayList<String> need = new java.util.ArrayList<String>();
             if (ctx.checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) need.add("android.permission.RECORD_AUDIO");
-            if (ctx.checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) need.add("android.permission.CAMERA");
             if (need.isEmpty()) return;
             Class<?> at = Class.forName("android.app.ActivityThread");
             Object cur = at.getMethod("currentActivityThread").invoke(null);
@@ -933,7 +954,7 @@ public final class PhoneOverlay {
                 if (act == null) continue;
                 act.runOnUiThread(new Runnable() { @Override public void run() {
                     try { act.requestPermissions(need.toArray(new String[0]), 7731); } catch (Throwable ignored) {} } });
-                toast("Allow microphone and camera, then open Call again");
+                toast("Allow the microphone, then try the call again");
                 return;
             }
         } catch (Throwable t) { toast("Mic permission: " + t); }
@@ -1094,9 +1115,11 @@ public final class PhoneOverlay {
                     return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
                 return null;
             }
-            @Override public void onPageStarted(WebView v, String u, Bitmap fav) { if (v != null) v.evaluateJavascript("window.__lpad=0;window.__lpka=0;", null); }
+            @Override public void onPageStarted(WebView v, String u, Bitmap fav) { if (v != null) v.evaluateJavascript("window.__lpad=0;window.__lpka=0;window.__lpvo=0;", null); }
+            @Override public void onPageCommitVisible(WebView v, String u) { applyVw(); }
             @Override public void onPageFinished(WebView v, String u) {
                 applyVw();
+                fitSoon();
                 applyAdJs();
                 applyKeepAlive();
                 if (u != null && !u.startsWith("about:") && !winFocusable) urlBox.setText(u);
@@ -1158,7 +1181,6 @@ public final class PhoneOverlay {
         zoomBox.setAlpha(0.85f);
         FrameLayout.LayoutParams zl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
         zl.setMargins(0, 0, px(8), px(14));
-        content.addView(zoomBox, zl);
         zoomBox.setVisibility(View.GONE);
     }
 
@@ -1183,8 +1205,17 @@ public final class PhoneOverlay {
         if (web == null) return;
         String u = web.getUrl();
         if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-store.app"))) return;
-        web.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
-                + "m.setAttribute('content','width=" + vw + ",initial-scale=1,user-scalable=yes');})()", null);
+        web.evaluateJavascript("(function(){window.__lpvw=" + vw + ";function f(){var m=document.querySelector('meta[name=viewport]');"
+                + "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
+                + "var c='width='+window.__lpvw+',initial-scale=1,user-scalable=yes';if(m.getAttribute('content')!==c)m.setAttribute('content',c);}"
+                + "f();if(!window.__lpvo){window.__lpvo=1;try{new MutationObserver(f).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['content']})}catch(e){}}})()", null);
+    }
+
+    /** Re-apply the fit a few times while the page is still building itself. */
+    private static void fitSoon() {
+        if (web == null) return;
+        int[] d = {250, 900, 2200};
+        for (int i = 0; i < d.length; i++) web.postDelayed(new Runnable() { @Override public void run() { applyVw(); } }, d[i]);
     }
 
     private static void zoom(int dir) {

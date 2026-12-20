@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>Levi Call</title>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/skinview3d@3/bundles/skinview3d.bundle.js"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:radial-gradient(120% 80% at 50% 0%,rgba(18,48,90,.55) 0%,rgba(5,10,26,.6) 60%);color:#e5e7eb;font:13px/1.3 system-ui,sans-serif;overflow:hidden}
@@ -59,6 +60,7 @@ button.sm{padding:6px 10px;font-size:12px}
   <div class="top"><img id="me"><div class="w"><b id="mn"></b><small id="mi"></small></div><button class="gray sm" id="lo">Logout</button></div>
   <div id="tabs"><button data-t="f" class="on">Friends</button><button data-t="r" id="tr">Requests</button><button data-t="a">Add</button></div>
   <div id="tab"></div>
+  <button class="gray sm" id="mt" style="margin-top:8px">Mic test</button><pre id="dbg" style="white-space:pre-wrap;font-size:11px;color:#bae6fd;margin:6px 0 0"></pre>
 </div>
 
 <div id="call" class="scr">
@@ -211,17 +213,29 @@ function render(){
 }
 
 /* ---------- calling ---------- */
-function mic(video){
+function stopMic(){try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null}
+function mic(){
   if(stream)return Promise.resolve(stream);
-  var A={echoCancellation:true,noiseSuppression:true,autoGainControl:true};
-  var audioOnly=function(){return navigator.mediaDevices.getUserMedia({audio:A,video:false})};
-  var p=video?navigator.mediaDevices.getUserMedia({audio:A,video:{facingMode:'user',width:{ideal:320},height:{ideal:240},frameRate:{ideal:15}}}).catch(function(){toast('Camera not available - using your avatar');return audioOnly()}):audioOnly();
-  return p.then(function(s){stream=s;muted=false;$('mute').textContent='Mute';return s});
+  var tries=[{echoCancellation:true,noiseSuppression:true,autoGainControl:true},true,{echoCancellation:false,noiseSuppression:false,autoGainControl:false}];
+  var i=0,last=null;
+  function next(){
+    if(i>=tries.length)return Promise.reject(last);
+    var cons=tries[i++];
+    return navigator.mediaDevices.getUserMedia({audio:cons,video:false}).catch(function(e){last=e;return new Promise(function(r){setTimeout(r,400)}).then(next)});
+  }
+  return next().then(function(s){stream=s;muted=false;$('mute').textContent='Mute';return s});
 }
-function micErr(e){toast('Microphone blocked - allow Microphone for Minecraft/Levi in Android settings ('+(e&&e.name)+')')}
+function micErr(e){
+  var n=(e&&e.name)||'error';
+  try{if(window.LeviPhone&&LeviPhone.askMic)LeviPhone.askMic()}catch(x){}
+  if(n==='NotAllowedError')toast('Microphone blocked. Allow it for the game app, then try again');
+  else if(n==='NotReadableError')toast('Mic is busy or cannot start. Close other apps using the mic (voice chat / recorder) and try again');
+  else if(n==='NotFoundError')toast('No microphone found');
+  else toast('Mic problem: '+n);
+}
 function rnd(){return Math.random().toString(36).slice(2,10)}
 function startCall(f,video){
-  mic(video).then(function(){
+  mic().then(function(){
     if(!sess){sess={id:rnd(),m:{},v:!!video};sess.m[S.id]=S.mc;openCallScreen()}
     inviteTo(f);
   }).catch(micErr);
@@ -239,7 +253,7 @@ function declineRing(quiet){var r=ring;ringHide();if(r&&!quiet)withConn(r.f,func
 $('rd').onclick=function(){declineRing(false)};
 $('ra').onclick=function(){
   var r=ring;if(!r)return;ringHide();
-  mic(r.d.v).then(function(){
+  mic().then(function(){
     sess={id:r.d.sid,m:{},v:!!r.d.v};for(var k in r.d.m)sess.m[k]=r.d.m[k];sess.m[S.id]=S.mc;
     openCallScreen();
     Object.keys(sess.m).forEach(function(id){
@@ -254,14 +268,22 @@ function openCallScreen(){
   try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.resume)ac.resume()}catch(e){}
   $('grid').innerHTML='';tiles={};
   Object.keys(sess.m).forEach(function(id){addTile(id)});
-  setTileVideo(S.id,stream);
   watch(S.id,stream);cancelAnimationFrame(raf);loop();cstat();
 }
 function cstat(){var n=Object.keys(sess.m).length;$('cs').textContent=n+' in call';$('st').textContent=n<2?'Waiting for friend to join...':''}
-function setTileVideo(id,s){
-  var t=tiles[id];if(!t||!s||!s.getVideoTracks||!s.getVideoTracks().length)return;
-  var v=document.createElement('video');v.autoplay=true;v.muted=true;v.setAttribute('playsinline','');v.srcObject=new MediaStream(s.getVideoTracks());
-  var im=t.el.querySelector('img');if(im)t.el.replaceChild(v,im);try{v.play()}catch(e){}
+function make3D(id,name){
+  var t=tiles[id];if(!t||!window.skinview3d||t.viewer)return;
+  try{
+    var cv=document.createElement('canvas');cv.style.cssText='display:block;margin:0 auto 4px;width:130px;height:170px';
+    var v=new skinview3d.SkinViewer({canvas:cv,width:130,height:170});
+    v.zoom=0.85;v.fov=40;v.animation=new skinview3d.IdleAnimation();
+    try{v.controls.enableRotate=false;v.controls.enableZoom=false;v.controls.enablePan=false}catch(e){}
+    var im=t.el.querySelector('img');
+    var skin=encodeURIComponent(name);
+    v.loadSkin('https://minotar.net/skin/'+skin).catch(function(){return v.loadSkin('https://mc-heads.net/skin/'+skin)}).then(function(){
+      if(im&&im.parentNode===t.el)t.el.replaceChild(cv,im);t.viewer=v;t.anim='idle';
+    }).catch(function(){try{v.dispose()}catch(e){}});
+  }catch(e){}
 }
 function addTile(id){
   if(tiles[id])return;
@@ -272,6 +294,7 @@ function addTile(id){
   var l=document.createElement('div');l.className='lvl';var li=document.createElement('i');l.appendChild(li);
   d.appendChild(im);d.appendChild(n);d.appendChild(l);$('grid').appendChild(d);
   tiles[id]={el:d,bar:li,an:null,data:null};
+  if(sess&&sess.v)make3D(id,name);
 }
 function watch(id,s){
   try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();var src=ac.createMediaStreamSource(s);var an=ac.createAnalyser();an.fftSize=512;src.connect(an);
@@ -279,13 +302,14 @@ function watch(id,s){
 }
 function loop(){
   for(var id in tiles){var t=tiles[id];if(!t.an)continue;t.an.getByteTimeDomainData(t.data);var s=0;for(var i=0;i<t.data.length;i++){var v=(t.data[i]-128)/128;s+=v*v}
-    var r=Math.sqrt(s/t.data.length);var on=r>0.035&&!(id===S.id&&muted);t.el.classList.toggle('talk',on);t.bar.style.width=Math.min(100,r*500)+'%'}
+    var r=Math.sqrt(s/t.data.length);var on=r>0.035&&!(id===S.id&&muted);t.el.classList.toggle('talk',on);
+    if(t.viewer){var want=on?'talk':'idle';if(t.anim!==want){t.anim=want;try{t.viewer.animation=on?new skinview3d.WalkingAnimation():new skinview3d.IdleAnimation()}catch(e){}}}t.bar.style.width=Math.min(100,r*500)+'%'}
   raf=requestAnimationFrame(loop);
 }
 function attach(id,rs){
   if(!sess)return;if(!sess.m[id])sess.m[id]=(S.friends[id]||id);addTile(id);
   var a=new Audio();a.srcObject=rs;a.autoplay=true;try{a.play()}catch(e){}
-  calls[id]=calls[id]||{};calls[id].audio=a;watch(id,rs);setTileVideo(id,rs);cstat();
+  calls[id]=calls[id]||{};calls[id].audio=a;watch(id,rs);cstat();
 }
 function callPeer(id){
   var c=P.call('lv-'+id,stream);calls[id]={call:c};
@@ -309,6 +333,14 @@ function leave(){
   try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null;sess=null;
   show('main');render();
 }
+$('mt').onclick=function(){
+  var out=[],d=$('dbg');d.textContent='testing...';
+  try{out.push('game app permission: '+(window.LeviPhone&&LeviPhone.micStatus?LeviPhone.micStatus():'n/a'))}catch(e){}
+  var q=navigator.permissions?navigator.permissions.query({name:'microphone'}).then(function(r){out.push('web permission: '+r.state)}).catch(function(){}):Promise.resolve();
+  q.then(function(){return navigator.mediaDevices.enumerateDevices()}).then(function(ds){out.push('mics found: '+ds.filter(function(x){return x.kind==='audioinput'}).length)}).catch(function(e){out.push('devices: '+e.name)})
+   .then(function(){return mic()}).then(function(){out.push('MIC OK');stopMic()}).catch(function(e){out.push('MIC ERROR: '+(e&&e.name)+' '+(e&&e.message||''));micErr(e)})
+   .then(function(){d.textContent=out.join('\n')});
+};
 $('leave').onclick=leave;
 $('mute').onclick=function(){muted=!muted;stream&&stream.getAudioTracks().forEach(function(t){t.enabled=!muted});$('mute').textContent=muted?'Unmute':'Mute';if(tiles[S.id])tiles[S.id].el.classList.toggle('muted',muted)};
 $('cinv').onclick=function(){
