@@ -32,6 +32,7 @@ button.sm{padding:6px 10px;font-size:12px}
 .tile{position:relative;border-radius:16px;padding:8px 6px 6px;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.08);text-align:center;transition:.12s}
 .tile img{height:104px;width:auto;max-width:100%;image-rendering:pixelated;display:block;margin:0 auto 4px}
 .tile .n{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile video{height:104px;width:100%;object-fit:cover;border-radius:10px;display:block;margin:0 auto 4px;background:#000}
 .tile.talk{border-color:#4ade80;background:rgba(74,222,128,.15);box-shadow:0 0 18px rgba(74,222,128,.5)}
 .tile.talk img{animation:bob .38s ease-in-out infinite}
 .tile.muted .n:after{content:" (muted)";color:#f87171}
@@ -185,7 +186,7 @@ function render(){
     if(!ids.length){t.innerHTML='<div class="empty">No friends yet.<br>Open the Add tab and type a friend\'s Levi ID.</div>';return}
     ids.forEach(function(f){
       var on=online[f];
-      t.appendChild(row(f,S.friends[f],[on?btn('Call','grn',function(){startCall(f)}):btn('Offline','gray',function(){toast(f+' is offline - they must open Levi Call')}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})],
+      t.appendChild(row(f,S.friends[f],on?[btn('Call','grn',function(){startCall(f,false)}),btn('Video','grn',function(){startCall(f,true)}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})]:[btn('Offline','gray',function(){toast(f+' is offline - they must open Levi Call')}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})],
         '<span class="dot '+(on?'on':'')+'"></span>'+f+(on?'':' - offline')));
     });
   }else if(tab==='r'){
@@ -210,24 +211,27 @@ function render(){
 }
 
 /* ---------- calling ---------- */
-function mic(){
+function mic(video){
   if(stream)return Promise.resolve(stream);
-  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false}).then(function(s){stream=s;muted=false;$('mute').textContent='Mute';return s});
+  var A={echoCancellation:true,noiseSuppression:true,autoGainControl:true};
+  var audioOnly=function(){return navigator.mediaDevices.getUserMedia({audio:A,video:false})};
+  var p=video?navigator.mediaDevices.getUserMedia({audio:A,video:{facingMode:'user',width:{ideal:320},height:{ideal:240},frameRate:{ideal:15}}}).catch(function(){toast('Camera not available - using your avatar');return audioOnly()}):audioOnly();
+  return p.then(function(s){stream=s;muted=false;$('mute').textContent='Mute';return s});
 }
 function micErr(e){toast('Microphone blocked - allow Microphone for Minecraft/Levi in Android settings ('+(e&&e.name)+')')}
 function rnd(){return Math.random().toString(36).slice(2,10)}
-function startCall(f){
-  mic().then(function(){
-    if(!sess){sess={id:rnd(),m:{}};sess.m[S.id]=S.mc;openCallScreen()}
+function startCall(f,video){
+  mic(video).then(function(){
+    if(!sess){sess={id:rnd(),m:{},v:!!video};sess.m[S.id]=S.mc;openCallScreen()}
     inviteTo(f);
   }).catch(micErr);
 }
 function inviteTo(f){
-  withConn(f,function(c){c.send({t:'inv',sid:sess.id,m:sess.m,mc:S.mc})});
+  withConn(f,function(c){c.send({t:'inv',sid:sess.id,m:sess.m,mc:S.mc,v:!!sess.v})});
   toast('Calling '+f+'...');
 }
 function ringShow(f,d){
-  ring={f:f,d:d};$('rt').textContent=(S.friends[f]||f)+' is calling you';$('ring').style.display='block';
+  ring={f:f,d:d};$('rt').textContent=(S.friends[f]||f)+(d.v?' is video calling you':' is calling you');$('ring').style.display='block';
   clearTimeout(ringT);ringT=setTimeout(function(){declineRing(true)},30000);
 }
 function ringHide(){$('ring').style.display='none';clearTimeout(ringT);ring=null}
@@ -235,8 +239,8 @@ function declineRing(quiet){var r=ring;ringHide();if(r&&!quiet)withConn(r.f,func
 $('rd').onclick=function(){declineRing(false)};
 $('ra').onclick=function(){
   var r=ring;if(!r)return;ringHide();
-  mic().then(function(){
-    sess={id:r.d.sid,m:{}};for(var k in r.d.m)sess.m[k]=r.d.m[k];sess.m[S.id]=S.mc;
+  mic(r.d.v).then(function(){
+    sess={id:r.d.sid,m:{},v:!!r.d.v};for(var k in r.d.m)sess.m[k]=r.d.m[k];sess.m[S.id]=S.mc;
     openCallScreen();
     Object.keys(sess.m).forEach(function(id){
       if(id===S.id)return;
@@ -250,9 +254,15 @@ function openCallScreen(){
   try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.resume)ac.resume()}catch(e){}
   $('grid').innerHTML='';tiles={};
   Object.keys(sess.m).forEach(function(id){addTile(id)});
+  setTileVideo(S.id,stream);
   watch(S.id,stream);cancelAnimationFrame(raf);loop();cstat();
 }
 function cstat(){var n=Object.keys(sess.m).length;$('cs').textContent=n+' in call';$('st').textContent=n<2?'Waiting for friend to join...':''}
+function setTileVideo(id,s){
+  var t=tiles[id];if(!t||!s||!s.getVideoTracks||!s.getVideoTracks().length)return;
+  var v=document.createElement('video');v.autoplay=true;v.muted=true;v.setAttribute('playsinline','');v.srcObject=new MediaStream(s.getVideoTracks());
+  var im=t.el.querySelector('img');if(im)t.el.replaceChild(v,im);try{v.play()}catch(e){}
+}
 function addTile(id){
   if(tiles[id])return;
   var name=sess.m[id]||id;
@@ -275,7 +285,7 @@ function loop(){
 function attach(id,rs){
   if(!sess)return;if(!sess.m[id])sess.m[id]=(S.friends[id]||id);addTile(id);
   var a=new Audio();a.srcObject=rs;a.autoplay=true;try{a.play()}catch(e){}
-  calls[id]=calls[id]||{};calls[id].audio=a;watch(id,rs);cstat();
+  calls[id]=calls[id]||{};calls[id].audio=a;watch(id,rs);setTileVideo(id,rs);cstat();
 }
 function callPeer(id){
   var c=P.call('lv-'+id,stream);calls[id]={call:c};

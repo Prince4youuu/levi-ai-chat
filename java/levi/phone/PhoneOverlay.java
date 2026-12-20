@@ -917,7 +917,10 @@ public final class PhoneOverlay {
     private static void askMic() {
         try {
             if (Build.VERSION.SDK_INT < 23) return;
-            if (ctx.checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) return;
+            final java.util.ArrayList<String> need = new java.util.ArrayList<String>();
+            if (ctx.checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) need.add("android.permission.RECORD_AUDIO");
+            if (ctx.checkSelfPermission("android.permission.CAMERA") != PackageManager.PERMISSION_GRANTED) need.add("android.permission.CAMERA");
+            if (need.isEmpty()) return;
             Class<?> at = Class.forName("android.app.ActivityThread");
             Object cur = at.getMethod("currentActivityThread").invoke(null);
             java.lang.reflect.Field f = at.getDeclaredField("mActivities");
@@ -929,8 +932,8 @@ public final class PhoneOverlay {
                 final android.app.Activity act = (android.app.Activity) af.get(rec);
                 if (act == null) continue;
                 act.runOnUiThread(new Runnable() { @Override public void run() {
-                    try { act.requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 7731); } catch (Throwable ignored) {} } });
-                toast("Allow microphone, then open Call again");
+                    try { act.requestPermissions(need.toArray(new String[0]), 7731); } catch (Throwable ignored) {} } });
+                toast("Allow microphone and camera, then open Call again");
                 return;
             }
         } catch (Throwable t) { toast("Mic permission: " + t); }
