@@ -100,7 +100,12 @@ $('lgo').onclick=function(){
 };
 function startPeer(){
   try{if(P)P.destroy()}catch(e){}
-  P=new Peer('lv-'+S.id);
+  P=new Peer('lv-'+S.id,{config:{iceServers:[
+    {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'},
+    {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},
+    {urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},
+    {urls:'turn:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}
+  ],iceCandidatePoolSize:2}});
   P.on('open',function(){err('');enterMain();startBeat()});
   P.on('connection',wire);
   P.on('call',onCall);
@@ -134,9 +139,10 @@ function wire(c){
 function withConn(f,cb){
   var c=dconn[f];
   if(c&&c.open){cb(c);return}
+  if(c&&Date.now()-(c._t||0)>15000){try{c.close()}catch(e){}delete dconn[f];c=null}
   if(c){c._q=(c._q||[]);c._q.push(cb);return}
   if(!P)return;
-  c=P.connect('lv-'+f,{reliable:true});c._q=[cb];dconn[f]=c;wire(c);
+  c=P.connect('lv-'+f,{reliable:true});c._t=Date.now();c._q=[cb];dconn[f]=c;wire(c);
 }
 function startBeat(){
   clearInterval(hb);
@@ -164,6 +170,7 @@ function onData(c,d){
   else if(d.t==='no'){toast(f+' declined')}
   else if(d.t==='in'){if(sess&&sess.id===d.sid){sess.m[f]=d.mc||f;addTile(f);cstat()}}
   else if(d.t==='bye'){if(sess&&sess.m[f]!==undefined)dropMember(f)}
+  else if(d.t==='a'){if(sess&&sess.m[f]!==undefined)playPkt(f,d.d,d.l)}
   else if(d.t==='f'){if(sess&&sess.m[f]!==undefined)gotFrame(f,d.d)}
   else if(d.t==='fs'){if(sess)hideScr()}
 }
@@ -242,7 +249,33 @@ function render(){
 }
 
 /* ---------- calling ---------- */
-function stopMic(){try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null}
+var nat=0,selfL=0;
+function stopMic(){try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null;if(nat){try{LeviPhone.micStop()}catch(e){}nat=0}}
+function nativeMic(){
+  if(!window.LeviPhone||!LeviPhone.micStart)return Promise.reject({name:'NoNative',message:'update the mod'});
+  var r='';try{r=LeviPhone.micStart()}catch(e){r=''+e}
+  if(r!=='ok')return Promise.reject({name:'NativeMic',message:r});
+  nat=1;stream=new MediaStream();muted=false;$('mute').textContent='Mute';return Promise.resolve(stream);
+}
+window.__am=function(b,l){
+  selfL=l;if(tiles[S.id])tiles[S.id].ext={r:l,t:Date.now()};
+  if(!sess||muted)return;
+  Object.keys(sess.m).forEach(function(id){if(id===S.id)return;var c=dconn[id];if(c&&c.open&&(c.bufferSize||0)<80000){try{c.send({t:'a',d:b,l:l})}catch(e){}}});
+};
+var MU=new Float32Array(256);(function(){for(var i=0;i<256;i++){var u=~i&255,s=u&128,e=(u>>4)&7,m=u&15,t=(((m<<3)+132)<<e)-132;MU[i]=(s?-t:t)/32768}})();
+var pl={};
+function playPkt(f,b,l){
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();
+    var s=atob(b),n=s.length,buf=ac.createBuffer(1,n,16000),ch=buf.getChannelData(0);
+    for(var i=0;i<n;i++)ch[i]=MU[s.charCodeAt(i)];
+    var p=pl[f]||(pl[f]={t:0}),src=ac.createBufferSource(),now=ac.currentTime;
+    src.buffer=buf;src.connect(ac.destination);
+    if(p.t<now+0.03||p.t>now+0.8)p.t=now+0.15;
+    src.start(p.t);p.t+=n/16000;
+    if(tiles[f])tiles[f].ext={r:l||0,t:Date.now()};
+  }catch(e){}
+}
 function mic(){
   if(stream)return Promise.resolve(stream);
   var tries=[{echoCancellation:true,noiseSuppression:true,autoGainControl:true},true,{echoCancellation:false,noiseSuppression:false,autoGainControl:false}];
@@ -252,7 +285,9 @@ function mic(){
     var cons=tries[i++];
     return navigator.mediaDevices.getUserMedia({audio:cons,video:false}).catch(function(e){last=e;return new Promise(function(r){setTimeout(r,400)}).then(next)});
   }
-  return next().then(function(s){stream=s;muted=false;$('mute').textContent='Mute';return s});
+  return next().then(function(s){stream=s;muted=false;$('mute').textContent='Mute';return s},function(e){
+    return nativeMic().catch(function(e2){throw {name:(e&&e.name)||'error',message:((e&&e.message)||'')+' | native mic: '+(e2&&e2.message||e2)}});
+  });
 }
 function micErr(e){
   var n=(e&&e.name)||'error';
@@ -330,8 +365,8 @@ function watch(id,s){
   if(tiles[id]){tiles[id].an=an;tiles[id].data=new Uint8Array(an.fftSize)}}catch(e){}
 }
 function loop(){
-  for(var id in tiles){var t=tiles[id];if(!t.an)continue;t.an.getByteTimeDomainData(t.data);var s=0;for(var i=0;i<t.data.length;i++){var v=(t.data[i]-128)/128;s+=v*v}
-    var r=Math.sqrt(s/t.data.length);var on=r>0.035&&!(id===S.id&&muted);t.el.classList.toggle('talk',on);
+  for(var id in tiles){var t=tiles[id];var ex=t.ext&&Date.now()-t.ext.t<400;if(!t.an&&!ex)continue;var r=0;if(ex&&!(id===S.id&&muted))r=t.ext.r;else if(t.an){t.an.getByteTimeDomainData(t.data);var s=0;for(var i=0;i<t.data.length;i++){var v=(t.data[i]-128)/128;s+=v*v}
+    r=Math.sqrt(s/t.data.length)}var on=r>0.035&&!(id===S.id&&muted);t.el.classList.toggle('talk',on);
     if(t.viewer){var want=on?'talk':'idle';if(t.anim!==want){t.anim=want;try{t.viewer.animation=on?new skinview3d.WalkingAnimation():new skinview3d.IdleAnimation()}catch(e){}}}t.bar.style.width=Math.min(100,r*500)+'%'}
   raf=requestAnimationFrame(loop);
 }
@@ -341,12 +376,13 @@ function attach(id,rs){
   calls[id]=calls[id]||{};calls[id].audio=a;watch(id,rs);cstat();
 }
 function callPeer(id){
+  if(nat)return;
   var c=P.call('lv-'+id,stream);calls[id]={call:c};
   c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
 }
 function onCall(c){
   if(!sess||!stream){try{c.close()}catch(e){}return}
-  var id=fidOf(c);c.answer(stream);calls[id]={call:c};
+  var id=fidOf(c);if(nat)c.answer();else c.answer(stream);calls[id]={call:c};
   c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
 }
 function dropMember(id){
@@ -360,7 +396,7 @@ function leave(){
   cancelAnimationFrame(raf);
   Object.keys(calls).forEach(function(id){try{calls[id].call&&calls[id].call.close()}catch(e){}try{calls[id].audio&&(calls[id].audio.srcObject=null)}catch(e){}});
   calls={};tiles={};$('grid').innerHTML='';
-  try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null;sess=null;
+  stopMic();sess=null;
   show('main');render();
 }
 $('mt').onclick=function(){
@@ -368,8 +404,11 @@ $('mt').onclick=function(){
   try{out.push('game app permission: '+(window.LeviPhone&&LeviPhone.micStatus?LeviPhone.micStatus():'n/a'))}catch(e){}
   var q=navigator.permissions?navigator.permissions.query({name:'microphone'}).then(function(r){out.push('web permission: '+r.state)}).catch(function(){}):Promise.resolve();
   q.then(function(){return navigator.mediaDevices.enumerateDevices()}).then(function(ds){out.push('mics found: '+ds.filter(function(x){return x.kind==='audioinput'}).length)}).catch(function(e){out.push('devices: '+e.name)})
-   .then(function(){return mic()}).then(function(){out.push('MIC OK');stopMic()}).catch(function(e){out.push('MIC ERROR: '+(e&&e.name)+' '+(e&&e.message||''));micErr(e)})
-   .then(function(){d.textContent=out.join('\n')});
+   .then(function(){return mic()}).then(function(){out.push('MIC OK'+(nat?' (native mode)':''));stopMic()}).catch(function(e){out.push('MIC ERROR: '+(e&&e.name)+' '+(e&&e.message||''));micErr(e)})
+   .then(function(){
+     out.push('signal: '+(P?(P.open?'connected':(P.disconnected?'disconnected':'connecting')):'none'));
+     Object.keys(S.friends).forEach(function(f){var c=dconn[f];var ice='';try{ice=c&&c.peerConnection?c.peerConnection.iceConnectionState:''}catch(e){}out.push('friend '+f+': '+(c?(c.open?'open':'connecting')+' ice='+ice:'no link')+(online[f]?' ONLINE':' offline'))});
+     d.textContent=out.join('\n')});
 };
 $('leave').onclick=leave;
 $('mute').onclick=function(){muted=!muted;stream&&stream.getAudioTracks().forEach(function(t){t.enabled=!muted});$('mute').textContent=muted?'Unmute':'Mute';if(tiles[S.id])tiles[S.id].el.classList.toggle('muted',muted)};
