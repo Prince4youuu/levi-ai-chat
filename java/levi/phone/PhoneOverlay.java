@@ -63,7 +63,7 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v5";
+    private static final String MARK = "# defaults-v6";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
@@ -71,6 +71,7 @@ public final class PhoneOverlay {
             + MARK + "\n"
             + "Call|call:|#7C3AED\n"
             + "SpotyMusic|music:|#1ED760\n"
+            + "App Store|store:|#10B981\n"
             + "Discord|https://discord.com/app|#5865F2|desktop\n"
             + "Discord App|app:com.discord|#4752C4\n"
             + "YouTube|https://m.youtube.com|#DC2626\n"
@@ -99,7 +100,8 @@ public final class PhoneOverlay {
     private static WindowManager.LayoutParams blp;
     private static LinearLayout homeBox;
     private static FrameLayout homeFrame;
-    private static ImageView homeBg;
+    private static LiveWall wall;
+    private static boolean rootHidden;
     private static ProgressBar progBar;
     private static EditText urlBox;
     private static TextView titleTv;
@@ -133,10 +135,19 @@ public final class PhoneOverlay {
         } catch (Throwable ignored) {}
         return false;
     }
+    private static void applyKeepAlive() {
+        if (web == null) return;
+        web.evaluateJavascript("(function(){if(window.__lpka)return;window.__lpka=1;try{"
+            + "Object.defineProperty(document,'hidden',{get:function(){return false}});"
+            + "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible'}});"
+            + "document.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation()},true);"
+            + "window.addEventListener('blur',function(e){e.stopImmediatePropagation()},true);}catch(e){}})()", null);
+    }
+
     private static void applyAdJs() {
         if (web == null || !adBlock) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){if(window.__lpad)return;window.__lpad=1;"
             + "var st=document.createElement('style');st.textContent=\"" + AD_CSS.replace("\"", "\\\"") + "\";(document.head||document.documentElement).appendChild(st);"
             + "if(/youtube\\.com$/.test(location.hostname)){setInterval(function(){try{"
@@ -168,7 +179,7 @@ public final class PhoneOverlay {
     public static void toggle(final String appsFile) {
         ui(new Runnable() {
             @Override public void run() {
-                if (built && rootAttached && root.getVisibility() == View.VISIBLE) doHide(); else doShow(appsFile);
+                if (built && rootAttached && !rootHidden && !minimized) doHide(); else doShow(appsFile);
             }
         });
     }
@@ -222,7 +233,7 @@ public final class PhoneOverlay {
             BufferedReader r = new BufferedReader(new FileReader(f));
             String l;
             while ((l = r.readLine()) != null) {
-                if (l.startsWith("size=")) sizeIdx = Math.max(0, Math.min(2, Integer.parseInt(l.substring(5).trim())));
+                if (l.startsWith("size=")) sizeIdx = Math.max(0, Math.min(3, Integer.parseInt(l.substring(5).trim())));
                 if (l.startsWith("wall=")) wallIdx = Math.max(0, Math.min(2, Integer.parseInt(l.substring(5).trim())));
             }
             r.close();
@@ -263,7 +274,7 @@ public final class PhoneOverlay {
             if (bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
             minimized = false;
             if (!rootAttached) { wm.addView(root, lp); rootAttached = true; }
-            root.setVisibility(View.VISIBLE);
+            showRoot();
             status = "ready";
             ui(new Runnable() { @Override public void run() { try { ensureWeb(); } catch (Throwable ignored) {} } });   // warm up the browser so apps open faster
         } catch (Throwable t) {
@@ -275,15 +286,35 @@ public final class PhoneOverlay {
     private static void doHide() {
         try {
             setWinFocusable(false);
-            if (root != null && rootAttached) root.setVisibility(View.GONE);   // stays attached so music keeps playing
+            hideRoot();   // invisible + click-through but still alive, so music keeps playing
             if (bubble != null && bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
         } catch (Throwable t) { status = "error: " + t; }
+    }
+
+    private static void hideRoot() {
+        if (root == null || !rootAttached) return;
+        rootHidden = true;
+        LiveWall.paused = true;
+        lp.alpha = 0f;
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {}
+    }
+
+    private static void showRoot() {
+        if (root == null) return;
+        rootHidden = false;
+        LiveWall.paused = false;
+        lp.alpha = 1f;
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        root.setVisibility(View.VISIBLE);
+        if (rootAttached) { try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {} }
+        if (wall != null) wall.invalidate();
     }
 
     private static void minimize() {
         try {
             setWinFocusable(false);
-            root.setVisibility(View.GONE);
+            hideRoot();
             minimized = true;
             if (bubble == null) buildBubble();
             if (!bubbleAttached) { wm.addView(bubble, blp); bubbleAttached = true; }
@@ -294,7 +325,7 @@ public final class PhoneOverlay {
         try {
             if (bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
             minimized = false;
-            root.setVisibility(View.VISIBLE);
+            showRoot();
         } catch (Throwable t) { status = "error: " + t; }
     }
 
@@ -332,10 +363,11 @@ public final class PhoneOverlay {
     private static void computeSize() {
         int[] sz = realSize();
         int longSide = sz[0], shortSide = sz[1];
-        float[] frac = {0.66f, 0.82f, 0.94f};
+        float[] frac = {0.80f, 0.92f, 0.98f, 0.92f};
         int h = Math.round(shortSide * frac[sizeIdx]);
         h = Math.min(h, shortSide - px(16));
-        int w = Math.round(h * 0.56f);
+        int w = Math.round(h * (sizeIdx == 3 ? 1.65f : 0.58f));   // size 3 = PC-style wide window
+        w = Math.min(w, longSide - px(16));
         lp.width = w;
         lp.height = h;
         if (lp.x == 0 && lp.y == 0) {
@@ -447,11 +479,10 @@ public final class PhoneOverlay {
         content = new FrameLayout(ctx);
         content.setBackground(rounded(0xFF071B20, 14));
         homeFrame = new FrameLayout(ctx);
-        homeBg = new ImageView(ctx);
-        homeBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        homeFrame.addView(homeBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        wall = new LiveWall(ctx);
+        homeFrame.addView(wall, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         View dim = new View(ctx);
-        dim.setBackgroundColor(0x44000000);
+        dim.setBackgroundColor(0x22000000);
         homeFrame.addView(dim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         ScrollView sv = new ScrollView(ctx);
         sv.setVerticalScrollBarEnabled(false);
@@ -469,14 +500,77 @@ public final class PhoneOverlay {
 
     private static void applyWall() {
         try {
-            if (wallIdx == 0) {
-                Bitmap b = dataDir == null ? null : BitmapFactory.decodeFile(new File(dataDir, "phone_wall.jpg").getPath());
-                if (b != null) { homeBg.setImageBitmap(b); homeBg.setBackground(null); return; }
-            }
-            homeBg.setImageDrawable(null);
-            int[] cols = wallIdx == 2 ? new int[]{0xFF7C2D12, 0xFFBE185D, 0xFF1E1B4B} : new int[]{0xFF0F766E, 0xFF065F46, 0xFF0B2A25};
-            homeBg.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols));
+            Bitmap b = null;
+            if (wallIdx == 0 && dataDir != null) b = BitmapFactory.decodeFile(new File(dataDir, "phone_wall.jpg").getPath());
+            wall.set(wallIdx, b);
         } catch (Throwable t) { status = "wallpaper: " + t; }
+    }
+
+    /** Animated home wallpaper: slow-moving art + falling petals / aurora + bubbles / sunset + twinkling stars. */
+    private static final class LiveWall extends View {
+        static boolean paused;
+        int mode;
+        Bitmap bmp;
+        final long t0 = System.currentTimeMillis();
+        final float[] fx = new float[34], fy = new float[34], fs = new float[34], fp = new float[34];
+        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        final android.graphics.Matrix m = new android.graphics.Matrix();
+        final android.graphics.RectF rf = new android.graphics.RectF();
+        LiveWall(Context c) {
+            super(c);
+            java.util.Random r = new java.util.Random(7);
+            for (int i = 0; i < fx.length; i++) { fx[i] = r.nextFloat(); fy[i] = r.nextFloat(); fs[i] = 0.5f + r.nextFloat(); fp[i] = r.nextFloat() * 6.28f; }
+        }
+        void set(int md, Bitmap b) { mode = md; bmp = b; invalidate(); }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            float t = (System.currentTimeMillis() - t0) / 1000f;
+            if (mode == 0 && bmp != null) {
+                float sc = Math.max(w / (float) bmp.getWidth(), h / (float) bmp.getHeight()) * (1.10f + 0.05f * (float) Math.sin(t * 0.25f));
+                m.reset();
+                m.postScale(sc, sc);
+                m.postTranslate((w - bmp.getWidth() * sc) / 2f + (float) Math.sin(t * 0.3f) * w * 0.025f,
+                                (h - bmp.getHeight() * sc) / 2f + (float) Math.cos(t * 0.23f) * h * 0.015f);
+                p.setShader(null);
+                c.drawBitmap(bmp, m, p);
+            } else {
+                int c0 = mode == 2 ? 0xFF2A0F3D : 0xFF04201C, c2 = mode == 2 ? 0xFF1E1B4B : 0xFF0B2A25;
+                p.setShader(new android.graphics.LinearGradient(0, 0, w * 0.4f, h, c0, c2, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+                int[] blob = mode == 2 ? new int[]{0xBE185D, 0x7C3AED, 0xF97316} : new int[]{0x10B981, 0x06B6D4, 0x34D399};
+                for (int i = 0; i < 3; i++) {
+                    float cx = w * (0.5f + 0.4f * (float) Math.sin(t * 0.35f + i * 2.1f));
+                    float cy = h * (0.5f + 0.35f * (float) Math.cos(t * 0.27f + i * 1.7f));
+                    float r = Math.max(w, h) * 0.55f;
+                    p.setShader(new android.graphics.RadialGradient(cx, cy, r, 0x88000000 | blob[i], blob[i], android.graphics.Shader.TileMode.CLAMP));
+                    c.drawRect(0, 0, w, h, p);
+                }
+            }
+            p.setShader(null);
+            for (int i = 0; i < fx.length; i++) {
+                if (mode == 0) {            // sakura petals
+                    float x = fx[i] * w + (float) Math.sin(t * fs[i] + fp[i]) * 0.04f * w;
+                    float y = ((fy[i] + t * 0.05f * fs[i]) % 1f) * h;
+                    p.setColor(0xCCFFB7D5);
+                    c.save();
+                    c.rotate(t * 40f * fs[i] + fp[i] * 20f, x, y);
+                    rf.set(x - 5 * dp, y - 3 * dp, x + 5 * dp, y + 3 * dp);
+                    c.drawOval(rf, p);
+                    c.restore();
+                } else if (mode == 1) {     // bubbles rising
+                    float x = fx[i] * w + (float) Math.sin(t * fs[i] + fp[i]) * 0.03f * w;
+                    float y = (1f - ((fy[i] + t * 0.04f * fs[i]) % 1f)) * h;
+                    p.setColor(0x44FFFFFF);
+                    c.drawCircle(x, y, (2 + 3 * fs[i]) * dp, p);
+                } else {                    // twinkling stars
+                    float a = 0.5f + 0.5f * (float) Math.sin(t * 2f * fs[i] + fp[i]);
+                    p.setColor(((int) (0x40 + 0xB0 * a) << 24) | 0xFFFFFF);
+                    c.drawCircle(fx[i] * w, fy[i] * h * 0.85f, 1.6f * dp, p);
+                }
+            }
+            if (!paused) postInvalidateDelayed(40);
+        }
     }
 
     private static void buildBubble() {
@@ -524,13 +618,15 @@ public final class PhoneOverlay {
     }
 
     private static void cycleSize() {
-        sizeIdx = (sizeIdx + 1) % 3;
+        sizeIdx = (sizeIdx + 1) % 4;
+        if (sizeIdx == 3) { vw = 1100; } 
         lp.x = 0; lp.y = 0;   // recentre on the right edge
         computeSize();
         try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {}
         savePrefs();
         buildHome();
-        toast(new String[]{"Small", "Medium", "Large"}[sizeIdx] + " phone");
+        toast(new String[]{"Small phone", "Medium phone", "Large phone", "PC window"}[sizeIdx]);
+        if (web != null && webShown) { applyUa(sizeIdx == 3); web.reload(); }
     }
 
     // ------------------------------------------------------------ keyboard / focus
@@ -556,6 +652,22 @@ public final class PhoneOverlay {
 
     /** Called from page JavaScript when a text field gains / loses focus. */
     public static final class Bridge {
+        private boolean trusted() { return web != null && web.getUrl() != null && web.getUrl().startsWith("https://levi-store.app"); }
+        @JavascriptInterface public void getApp(final String pkg) {
+            if (!trusted() || pkg == null || !pkg.matches("[A-Za-z0-9_.]{3,80}")) return;
+            ui(new Runnable() { @Override public void run() { playStore("market://details?id=" + pkg, "https://play.google.com/store/apps/details?id=" + pkg); } });
+        }
+        @JavascriptInterface public void searchPlay(final String q) {
+            if (!trusted() || q == null) return;
+            final String e = Uri.encode(q);
+            ui(new Runnable() { @Override public void run() { playStore("market://search?q=" + e + "&c=apps", "https://play.google.com/store/search?q=" + e + "&c=apps"); } });
+        }
+        @JavascriptInterface public void openDownloads() {
+            if (!trusted()) return;
+            ui(new Runnable() { @Override public void run() {
+                try { Intent i = new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | 0x00001000); ctx.startActivity(i); }
+                catch (Throwable t) { toast("Open your Files app > Downloads"); } } });
+        }
         @JavascriptInterface public void focus(final boolean on) {
             ui(new Runnable() {
                 @Override public void run() {
@@ -710,7 +822,7 @@ public final class PhoneOverlay {
         homeBox.addView(gap, new LinearLayout.LayoutParams(1, px(10)));
 
         final List<AppItem> apps = readApps();
-        final int cols = 3;
+        final int cols = Math.max(3, lp.width / px(96));
         final int tileW = Math.max(px(60), (lp.width - px(24)) / cols);
         final int icon = Math.min(px(54), tileW - px(16));
         LinearLayout row = null;
@@ -747,6 +859,7 @@ public final class PhoneOverlay {
             tile.addView(nm, nlp);
             if (a.link.startsWith("call:")) { letter.setText("\u260E"); letter.setTextSize(24); }
             else if (a.link.startsWith("music:")) { letter.setText("\u266B"); letter.setTextSize(24); }
+            else if (a.link.startsWith("store:")) { letter.setText("\u2B07"); letter.setTextSize(24); }
             else loadIcon(a, iv, letter);
             tile.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { launch(a); } });
             tile.setOnLongClickListener(new View.OnLongClickListener() {
@@ -775,6 +888,7 @@ public final class PhoneOverlay {
         if (a.link.startsWith("app:")) { launchPackage(a.link.substring(4).trim(), a.name); return; }
         if (a.link.startsWith("call:")) { openCall(); return; }
         if (a.link.startsWith("music:")) { openMusic(); return; }
+        if (a.link.startsWith("store:")) { openStore(); return; }
         openUrl(a.link, a.desktop);
     }
 
@@ -813,6 +927,34 @@ public final class PhoneOverlay {
             urlBox.setText("");
             web.loadDataWithBaseURL("https://levi-call.app/", readAll(f), "text/html", "UTF-8", null);
         } catch (Throwable t) { toast("Call error: " + t); }
+    }
+
+    private static void playStore(String market, String web) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(market));
+            i.setPackage("com.android.vending");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | 0x00001000);
+            ctx.startActivity(i);
+        } catch (Throwable t) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(web));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | 0x00001000);
+                ctx.startActivity(i);
+            } catch (Throwable t2) { toast("Play Store not available"); }
+        }
+    }
+
+    private static void openStore() {
+        try {
+            File f = new File(dataDir, "phone_store.html");
+            if (!f.exists()) { toast("Store page missing"); return; }
+            showWeb(true);
+            applyUa(false);
+            if (zoomBox != null) zoomBox.setVisibility(View.GONE);
+            titleTv.setText("App Store");
+            urlBox.setText("");
+            web.loadDataWithBaseURL("https://levi-store.app/", readAll(f), "text/html", "UTF-8", null);
+        } catch (Throwable t) { toast("Store error: " + t); }
     }
 
     private static void openMusic() {
@@ -902,6 +1044,23 @@ public final class PhoneOverlay {
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new Bridge(), "LeviPhone");
+        web.setDownloadListener(new android.webkit.DownloadListener() {
+            @Override public void onDownloadStart(String url, String ua, String cd, String mime, long len) {
+                try {
+                    String fn = android.webkit.URLUtil.guessFileName(url, cd, mime);
+                    android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url));
+                    if (mime != null) r.setMimeType(mime);
+                    String ck = CookieManager.getInstance().getCookie(url);
+                    if (ck != null) r.addRequestHeader("cookie", ck);
+                    if (ua != null) r.addRequestHeader("User-Agent", ua);
+                    r.setTitle(fn);
+                    r.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    r.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fn);
+                    ((android.app.DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(r);
+                    toast("Downloading " + fn + " (Downloads folder)");
+                } catch (Throwable t) { toast("Download failed: " + t); }
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String u) {
                 return u == null || !(u.startsWith("http://") || u.startsWith("https://") || u.startsWith("about:"));
@@ -911,10 +1070,11 @@ public final class PhoneOverlay {
                     return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
                 return null;
             }
-            @Override public void onPageStarted(WebView v, String u, Bitmap fav) { if (v != null) v.evaluateJavascript("window.__lpad=0;", null); }
+            @Override public void onPageStarted(WebView v, String u, Bitmap fav) { if (v != null) v.evaluateJavascript("window.__lpad=0;window.__lpka=0;", null); }
             @Override public void onPageFinished(WebView v, String u) {
                 applyVw();
                 applyAdJs();
+                applyKeepAlive();
                 if (u != null && !u.startsWith("about:") && !winFocusable) urlBox.setText(u);
                 v.evaluateJavascript(
                         "(function(){if(window.__lp)return;window.__lp=1;"
@@ -928,7 +1088,7 @@ public final class PhoneOverlay {
             @Override public void onProgressChanged(WebView v, int p) {
                 if (progBar == null) return;
                 progBar.setProgress(p);
-                if (p >= 25) { applyVw(); applyAdJs(); }
+                if (p >= 25) { applyVw(); applyAdJs(); applyKeepAlive(); }
                 progBar.setVisibility(p < 100 && webShown ? View.VISIBLE : View.INVISIBLE);
             }
             @Override public void onPermissionRequest(final PermissionRequest req) {
@@ -998,7 +1158,7 @@ public final class PhoneOverlay {
     private static void applyVw() {
         if (web == null) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
                 + "m.setAttribute('content','width=" + vw + ",initial-scale=1,user-scalable=yes');})()", null);
     }
@@ -1021,6 +1181,7 @@ public final class PhoneOverlay {
     private static void openUrl(String u, boolean pc) {
         String n = normalize(u);
         if (n == null) return;
+        if (sizeIdx == 3) pc = true;
         showWeb(true);
         applyUa(pc);
         if (zoomBox != null) zoomBox.setVisibility(View.VISIBLE);

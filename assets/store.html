@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>App Store</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:linear-gradient(#0b3a2e,#06130f 60%);color:#eafff3;font:13px/1.25 system-ui,sans-serif}
+#w{padding:10px 10px 30px}
+h1{font-size:17px;margin:0 0 8px;color:#6ee7b7}
+#q{width:100%;padding:10px 12px;border-radius:20px;border:0;background:#12332b;color:#fff;font-size:14px;outline:none}
+.br{display:flex;gap:6px;margin:8px 0}.br button{flex:1}
+button{border:0;border-radius:11px;padding:9px 8px;font-size:12px;font-weight:700;color:#fff;background:#059669}
+button.g{background:#334155}
+h2{font-size:13px;margin:14px 0 6px;color:#a7f3d0}
+.it{display:flex;align-items:center;gap:9px;padding:7px;border-radius:12px;background:rgba(255,255,255,.06);margin-bottom:6px}
+.ic{width:36px;height:36px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;color:#fff;flex:none}
+.it .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it small{display:block;color:#8aa397;font-size:11px}
+.it button{flex:none;padding:7px 12px}
+.note{color:#8aa397;font-size:11px;margin-top:12px;line-height:1.35}
+</style></head><body><div id="w">
+<h1>App Store</h1>
+<input id="q" placeholder="Search any app or game" autocomplete="off">
+<div class="br"><button id="b1">Play Store</button><button id="b2" class="g">APK sites</button><button id="b3" class="g">Downloads</button></div>
+<div id="l"></div>
+<div class="note">Get = opens the Play Store page; press Install there. Any file link opened in this phone downloads to your Downloads folder (use Downloads button to open it).</div>
+</div>
+<script>
+var A=[["Games",[["Subway Surfers","com.kiloo.subwaysurf","#F59E0B"],["Chess","com.chess","#65A30D"],["Roblox","com.roblox.client","#EF4444"],["Among Us","com.innersloth.spacemafia","#DC2626"],["Brawl Stars","com.supercell.brawlstars","#F59E0B"],["Clash of Clans","com.supercell.clashofclans","#2563EB"],["Candy Crush","com.king.candycrushsaga","#DB2777"],["Temple Run 2","com.imangi.templerun2","#B45309"],["Hill Climb Racing","com.fingersoft.hillclimb","#16A34A"],["Free Fire","com.dts.freefireth","#EA580C"]]],
+["Social",[["Instagram","com.instagram.android","#C026D3"],["WhatsApp","com.whatsapp","#16A34A"],["Telegram","org.telegram.messenger","#0EA5E9"],["Discord","com.discord","#5865F2"],["Snapchat","com.snapchat.android","#EAB308"]]],
+["Music & Video",[["YouTube","com.google.android.youtube","#DC2626"],["YT Music","com.google.android.apps.youtube.music","#EF4444"],["Spotify","com.spotify.music","#15803D"],["Netflix","com.netflix.mediaclient","#B91C1C"],["VLC","org.videolan.vlc","#F97316"]]],
+["Tools",[["Chrome","com.android.chrome","#2563EB"],["Files by Google","com.google.android.apps.nbu.files","#1D4ED8"],["CapCut","com.lemon.lvoverseas","#111827"],["Truecaller","com.truecaller","#0284C7"]]]];
+var $=function(i){return document.getElementById(i)};
+function draw(f){
+  var l=$('l');l.innerHTML='';
+  A.forEach(function(c){
+    var rows=c[1].filter(function(a){return !f||a[0].toLowerCase().indexOf(f)>=0});if(!rows.length)return;
+    var h=document.createElement('h2');h.textContent=c[0];l.appendChild(h);
+    rows.forEach(function(a){
+      var d=document.createElement('div');d.className='it';
+      d.innerHTML='<div class="ic" style="background:'+a[2]+'">'+a[0].charAt(0)+'</div><div class="n">'+a[0]+'<small>'+a[1]+'</small></div>';
+      var b=document.createElement('button');b.textContent='Get';b.onclick=function(){LeviPhone.getApp(a[1])};d.appendChild(b);l.appendChild(d);
+    });
+  });
+}
+$('q').oninput=function(){draw($('q').value.trim().toLowerCase())};
+$('q').onkeydown=function(e){if(e.key==='Enter'){var q=$('q').value.trim();if(q)LeviPhone.searchPlay(q);$('q').blur()}};
+$('b1').onclick=function(){var q=$('q').value.trim();LeviPhone.searchPlay(q||'apps')};
+$('b2').onclick=function(){var q=$('q').value.trim();location.href=q?'https://apkpure.com/search?q='+encodeURIComponent(q):'https://apkpure.com'};
+$('b3').onclick=function(){LeviPhone.openDownloads()};
+draw('');
+</script></body></html>
