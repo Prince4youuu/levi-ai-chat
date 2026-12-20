@@ -63,13 +63,14 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v4";
+    private static final String MARK = "# defaults-v5";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
             + "# add |desktop at the end to open a site in desktop mode. Long-press a tile to remove it.\n"
             + MARK + "\n"
             + "Call|call:|#7C3AED\n"
+            + "SpotyMusic|music:|#1ED760\n"
             + "Discord|https://discord.com/app|#5865F2|desktop\n"
             + "Discord App|app:com.discord|#4752C4\n"
             + "YouTube|https://m.youtube.com|#DC2626\n"
@@ -135,7 +136,7 @@ public final class PhoneOverlay {
     private static void applyAdJs() {
         if (web == null || !adBlock) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || u.contains("levi-call.app")) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app"))) return;
         web.evaluateJavascript("(function(){if(window.__lpad)return;window.__lpad=1;"
             + "var st=document.createElement('style');st.textContent=\"" + AD_CSS.replace("\"", "\\\"") + "\";(document.head||document.documentElement).appendChild(st);"
             + "if(/youtube\\.com$/.test(location.hostname)){setInterval(function(){try{"
@@ -745,6 +746,7 @@ public final class PhoneOverlay {
             nlp.topMargin = px(3);
             tile.addView(nm, nlp);
             if (a.link.startsWith("call:")) { letter.setText("\u260E"); letter.setTextSize(24); }
+            else if (a.link.startsWith("music:")) { letter.setText("\u266B"); letter.setTextSize(24); }
             else loadIcon(a, iv, letter);
             tile.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { launch(a); } });
             tile.setOnLongClickListener(new View.OnLongClickListener() {
@@ -772,6 +774,7 @@ public final class PhoneOverlay {
     private static void launch(AppItem a) {
         if (a.link.startsWith("app:")) { launchPackage(a.link.substring(4).trim(), a.name); return; }
         if (a.link.startsWith("call:")) { openCall(); return; }
+        if (a.link.startsWith("music:")) { openMusic(); return; }
         openUrl(a.link, a.desktop);
     }
 
@@ -785,6 +788,18 @@ public final class PhoneOverlay {
             urlBox.setText("");
             web.loadDataWithBaseURL("https://levi-call.app/", readAll(f), "text/html", "UTF-8", null);
         } catch (Throwable t) { toast("Call error: " + t); }
+    }
+
+    private static void openMusic() {
+        try {
+            File f = new File(dataDir, "phone_music.html");
+            if (!f.exists()) { toast("Music page missing"); return; }
+            showWeb(true);
+            applyUa(false);
+            titleTv.setText("SpotyMusic");
+            urlBox.setText("");
+            web.loadDataWithBaseURL("https://levi-music.app/", readAll(f), "text/html", "UTF-8", null);
+        } catch (Throwable t) { toast("Music error: " + t); }
     }
 
     private static void launchPackage(String pkg, String name) {
@@ -957,7 +972,7 @@ public final class PhoneOverlay {
     private static void applyVw() {
         if (web == null) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || u.contains("levi-call.app")) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app"))) return;
         web.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
                 + "m.setAttribute('content','width=" + vw + ",initial-scale=1,user-scalable=yes');})()", null);
     }

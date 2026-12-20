@@ -794,6 +794,7 @@ void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
     };
     put("phone_wall.jpg", kWallJpg, kWallJpgLen);
     put("phone_call.html", kCallHtml, kCallHtmlLen);
+    put("phone_music.html", kMusicHtml, kMusicHtmlLen);
     put("phone_icon.png", kBubbleIcon, kBubbleIconLen);
   }
   if (which == 1 || which == 3) env->CallStaticVoidMethod(g_jb.ovCls, which == 1 ? g_jb.oHide : g_jb.oDestroy);

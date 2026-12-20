@@ -1,0 +1,73 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>SpotyMusic</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:linear-gradient(#0f2a1c,#090d0b 55%);color:#eafff3;font:13px/1.25 system-ui,sans-serif;overflow:hidden}
+#top{padding:10px 10px 6px}
+h1{font-size:17px;margin:0 0 6px;color:#1ed760}
+#q{width:100%;padding:9px 12px;border-radius:20px;border:0;background:#1f2a24;color:#fff;font-size:14px;outline:none}
+#chips{display:flex;gap:6px;margin-top:7px;overflow-x:auto}
+#chips span{white-space:nowrap;padding:5px 10px;border-radius:14px;background:#1f2a24;font-size:12px}
+#chips span.on{background:#1ed760;color:#04140a;font-weight:700}
+#list{position:absolute;top:104px;bottom:92px;left:0;right:0;overflow-y:auto;padding:0 8px}
+.it{display:flex;gap:9px;align-items:center;padding:6px;border-radius:10px}
+.it.cur{background:rgba(30,215,96,.15)}
+.it img{width:44px;height:44px;border-radius:6px;background:#1f2a24;object-fit:cover}
+.it .w{flex:1;min-width:0}.it b,.it small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it small{color:#8aa397;font-size:11px}
+#msg{text-align:center;color:#8aa397;margin:20px 8px}
+#pl{position:absolute;left:0;right:0;bottom:0;height:90px;background:#0c1511;border-top:1px solid #1d3327;padding:8px 10px}
+#pl .r{display:flex;align-items:center;gap:9px}
+#pl img{width:40px;height:40px;border-radius:6px;background:#1f2a24;object-fit:cover}
+#pl .w{flex:1;min-width:0}#pl b,#pl small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pl small{color:#8aa397;font-size:11px}
+.btn{border:0;background:none;color:#fff;font-size:20px;padding:2px 7px}
+.btn.p{background:#1ed760;color:#04140a;border-radius:50%;width:38px;height:38px;font-size:16px}
+#sk{width:100%;margin:7px 0 0;accent-color:#1ed760}
+</style></head><body>
+<div id="top"><h1>SpotyMusic</h1><input id="q" placeholder="Search songs or artists" autocomplete="off">
+<div id="chips"><span class="on" data-g="">Trending</span><span data-g="Electronic">Electronic</span><span data-g="Hip-Hop/Rap">Hip-Hop</span><span data-g="Lo-Fi">Lo-Fi</span><span data-g="Pop">Pop</span><span data-g="Rock">Rock</span></div></div>
+<div id="list"></div>
+<div id="pl"><div class="r"><img id="art"><div class="w"><b id="tt">Pick a song</b><small id="ar">Ad-free music</small></div>
+<button class="btn" id="pv">&#9198;</button><button class="btn p" id="pp">&#9654;</button><button class="btn" id="nx">&#9197;</button></div>
+<input type="range" id="sk" min="0" max="1000" value="0"></div>
+<audio id="au" preload="auto"></audio>
+<script>
+var API='https://api.audius.co/v1',APP='SpotyMusic',$=function(i){return document.getElementById(i)};
+var au=$('au'),list=[],cur=-1,seeking=false,genre='';
+function msg(t){$('list').innerHTML='<div id="msg">'+t+'</div>'}
+function art(t){var a=t.artwork||{};return a['150x150']||a['480x480']||a['1000x1000']||''}
+function get(path){return fetch(API+path+(path.indexOf('?')>=0?'&':'?')+'app_name='+APP).then(function(r){return r.json()})}
+function load(path){msg('Loading...');get(path).then(function(j){list=(j.data||[]).filter(function(t){return t&&t.id&&t.is_streamable!==false});draw();if(!list.length)msg('Nothing found')}).catch(function(){msg('No internet or server busy. Try again.')})}
+function draw(){
+  var l=$('list');l.innerHTML='';
+  list.forEach(function(t,i){
+    var d=document.createElement('div');d.className='it'+(i===cur?' cur':'');
+    var im=document.createElement('img');im.src=art(t);var w=document.createElement('div');w.className='w';
+    var b=document.createElement('b');b.textContent=t.title;var s=document.createElement('small');s.textContent=(t.user&&t.user.name)||'';
+    w.appendChild(b);w.appendChild(s);d.appendChild(im);d.appendChild(w);d.onclick=function(){play(i)};l.appendChild(d);
+  });
+}
+function play(i){
+  if(i<0||i>=list.length)return;cur=i;var t=list[i];
+  au.src=API+'/tracks/'+t.id+'/stream?app_name='+APP;au.play().catch(function(){});
+  $('art').src=art(t);$('tt').textContent=t.title;$('ar').textContent=(t.user&&t.user.name)||'';
+  if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:t.title,artist:(t.user&&t.user.name)||''})}catch(e){}}
+  draw();
+}
+$('pp').onclick=function(){if(cur<0){if(list.length)play(0);return}au.paused?au.play():au.pause()};
+$('nx').onclick=function(){play(cur+1<list.length?cur+1:0)};
+$('pv').onclick=function(){if(au.currentTime>4)au.currentTime=0;else play(cur>0?cur-1:list.length-1)};
+au.onplay=function(){$('pp').innerHTML='&#10074;&#10074;'};au.onpause=function(){$('pp').innerHTML='&#9654;'};
+au.onended=function(){$('nx').onclick()};
+au.onerror=function(){if(cur>=0)setTimeout(function(){$('nx').onclick()},800)};
+au.ontimeupdate=function(){if(!seeking&&au.duration)$('sk').value=Math.round(au.currentTime/au.duration*1000)};
+$('sk').oninput=function(){seeking=true};
+$('sk').onchange=function(){if(au.duration)au.currentTime=$('sk').value/1000*au.duration;seeking=false};
+$('q').onkeydown=function(e){if(e.key==='Enter'){var q=$('q').value.trim();if(q){setChip(null);load('/tracks/search?query='+encodeURIComponent(q))}$('q').blur()}};
+function setChip(el){Array.prototype.forEach.call($('chips').children,function(c){c.className=c===el?'on':''})}
+Array.prototype.forEach.call($('chips').children,function(c){c.onclick=function(){setChip(c);genre=c.getAttribute('data-g');$('q').value='';load('/tracks/trending'+(genre?'?genre='+encodeURIComponent(genre):''))}});
+load('/tracks/trending');
+</script></body></html>
