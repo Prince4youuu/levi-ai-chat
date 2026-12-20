@@ -63,7 +63,7 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v6";
+    private static final String MARK = "# defaults-v7";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
@@ -72,6 +72,11 @@ public final class PhoneOverlay {
             + "Call|call:|#7C3AED\n"
             + "SpotyMusic|music:|#1ED760\n"
             + "App Store|store:|#10B981\n"
+            + "Instagram App|app:com.instagram.android|#C026D3\n"
+            + "YouTube App|app:com.google.android.youtube|#DC2626\n"
+            + "WhatsApp App|app:com.whatsapp|#16A34A\n"
+            + "Spotify App|app:com.spotify.music|#15803D\n"
+            + "Telegram App|app:org.telegram.messenger|#0EA5E9\n"
             + "Discord|https://discord.com/app|#5865F2|desktop\n"
             + "Discord App|app:com.discord|#4752C4\n"
             + "YouTube|https://m.youtube.com|#DC2626\n"
@@ -979,8 +984,22 @@ public final class PhoneOverlay {
                 i.addCategory(Intent.CATEGORY_LAUNCHER);
                 i.setPackage(pkg);
             }
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | 0x00001000);   // + LAUNCH_ADJACENT
-            ctx.startActivity(i);
+            boolean ff = false;
+            try { ff = Settings.Global.getInt(ctx.getContentResolver(), "enable_freeform_support", 0) == 1
+                    || Settings.Global.getInt(ctx.getContentResolver(), "force_resizable_activities", 0) == 1; } catch (Throwable ignored) {}
+            if (ff) {
+                // real app in a floating freeform window, placed where the phone window is
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | 0x08000000);   // + MULTIPLE_TASK
+                android.app.ActivityOptions o = android.app.ActivityOptions.makeBasic();
+                o.setLaunchBounds(new android.graphics.Rect(lp.x, lp.y, lp.x + lp.width, lp.y + lp.height));
+                try { o.getClass().getMethod("setLaunchWindowingMode", int.class).invoke(o, 5); } catch (Throwable ignored) {}
+                ctx.startActivity(i, o.toBundle());
+                minimize();
+            } else {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | 0x00001000);   // + LAUNCH_ADJACENT
+                ctx.startActivity(i);
+                toast("Real apps open in a floating window only if Developer options > Enable freeform windows is ON");
+            }
         } catch (Throwable t) {
             toast(name + " is not installed or cannot open");
         }
