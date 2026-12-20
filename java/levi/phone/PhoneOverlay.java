@@ -694,6 +694,9 @@ public final class PhoneOverlay {
             catch (Throwable t) { return "unknown"; }
         }
         @JavascriptInterface public void askMic() { ui(new Runnable() { @Override public void run() { askMic(); } }); }
+        private boolean callPage() { return web != null && web.getUrl() != null && web.getUrl().startsWith("https://levi-call.app"); }
+        @JavascriptInterface public String shareStart() { if (!callPage()) return "not allowed"; return startShare(); }
+        @JavascriptInterface public void shareStop() { stopShare(); }
         private boolean trusted() { return web != null && web.getUrl() != null && web.getUrl().startsWith("https://levi-store.app"); }
         @JavascriptInterface public void getApp(final String pkg) {
             if (!trusted() || pkg == null || !pkg.matches("[A-Za-z0-9_.]{3,80}")) return;
@@ -959,6 +962,100 @@ public final class PhoneOverlay {
             }
         } catch (Throwable t) { toast("Mic permission: " + t); }
     }
+
+    /* ---------- live game screen share (frames of the game window, sent to call friends) ---------- */
+    private static volatile boolean sharing;
+    private static android.os.HandlerThread shThread;
+    private static android.os.Handler shH;
+    private static android.graphics.Bitmap shBmp;
+
+    private static android.app.Activity gameActivity() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object cur = at.getMethod("currentActivityThread").invoke(null);
+            java.lang.reflect.Field f = at.getDeclaredField("mActivities");
+            f.setAccessible(true);
+            java.util.Map<?, ?> m = (java.util.Map<?, ?>) f.get(cur);
+            android.app.Activity first = null;
+            for (Object rec : m.values()) {
+                java.lang.reflect.Field af = rec.getClass().getDeclaredField("activity");
+                af.setAccessible(true);
+                android.app.Activity act = (android.app.Activity) af.get(rec);
+                if (act == null) continue;
+                if (first == null) first = act;
+                try {
+                    java.lang.reflect.Field pf = rec.getClass().getDeclaredField("paused");
+                    pf.setAccessible(true);
+                    if (!pf.getBoolean(rec)) return act;
+                } catch (Throwable ignored) {}
+            }
+            return first;
+        } catch (Throwable t) { return null; }
+    }
+
+    private static android.view.SurfaceView findSv(View v) {
+        if (v instanceof android.view.SurfaceView) return (android.view.SurfaceView) v;
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.view.SurfaceView r = findSv(g.getChildAt(i));
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private static final Runnable shTick = new Runnable() {
+        @Override public void run() {
+            if (!sharing) return;
+            try {
+                android.app.Activity a = gameActivity();
+                if (a == null) { shH.postDelayed(this, 700); return; }
+                android.view.SurfaceView sv = findSv(a.getWindow().getDecorView());
+                int vw = sv != null ? sv.getWidth() : a.getWindow().getDecorView().getWidth();
+                int vh = sv != null ? sv.getHeight() : a.getWindow().getDecorView().getHeight();
+                if (vw <= 0 || vh <= 0) { shH.postDelayed(this, 700); return; }
+                int w = 426, h = Math.max(2, w * vh / vw);
+                if (shBmp == null || shBmp.getWidth() != w || shBmp.getHeight() != h)
+                    shBmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+                android.view.PixelCopy.OnPixelCopyFinishedListener l = new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                    @Override public void onPixelCopyFinished(int res) {
+                        try {
+                            if (res == android.view.PixelCopy.SUCCESS && sharing) {
+                                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                                shBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 50, bo);
+                                final String b64 = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
+                                ui(new Runnable() { @Override public void run() {
+                                    try {
+                                        if (web == null || web.getUrl() == null || !web.getUrl().startsWith("https://levi-call.app")) { sharing = false; return; }
+                                        web.evaluateJavascript("window.__gf&&window.__gf('" + b64 + "')", null);
+                                    } catch (Throwable ignored) {}
+                                } });
+                            }
+                        } catch (Throwable ignored) {}
+                        if (sharing) shH.postDelayed(shTick, res == android.view.PixelCopy.SUCCESS ? 90 : 600);
+                    }
+                };
+                if (sv != null) android.view.PixelCopy.request(sv, shBmp, l, shH);
+                else if (Build.VERSION.SDK_INT >= 26) android.view.PixelCopy.request(a.getWindow(), shBmp, l, shH);
+                else { shH.postDelayed(this, 1000); }
+            } catch (Throwable t) { if (sharing) shH.postDelayed(this, 800); }
+        }
+    };
+
+    private static String startShare() {
+        if (Build.VERSION.SDK_INT < 24) return "Needs Android 7 or newer";
+        if (sharing) return "ok";
+        if (gameActivity() == null) return "Game window not found";
+        sharing = true;
+        try {
+            if (shThread == null) { shThread = new android.os.HandlerThread("lv-share"); shThread.start(); shH = new android.os.Handler(shThread.getLooper()); }
+            shH.post(shTick);
+        } catch (Throwable t) { sharing = false; return "Share error: " + t; }
+        return "ok";
+    }
+
+    private static void stopShare() { sharing = false; }
 
     private static void openCall() {
         try {

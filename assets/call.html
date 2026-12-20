@@ -65,8 +65,9 @@ button.sm{padding:6px 10px;font-size:12px}
 
 <div id="call" class="scr">
   <div class="top"><div class="w"><b>In call</b><small id="cs"></small></div><button class="gray sm" id="cinv">+ Invite</button></div>
+  <div id="scr" style="display:none;margin-top:6px"><div class="n" id="scn" style="font-size:11px;color:#bae6fd;margin-bottom:3px"></div><canvas id="scv" width="426" height="240" style="width:100%;border-radius:12px;background:#000;display:block"></canvas></div>
   <div id="grid"></div>
-  <div id="ctl"><button class="gray" id="mute">Mute</button><button class="red" id="leave">Leave</button></div>
+  <div id="ctl"><button class="gray" id="share">Share game</button><button class="gray" id="mute">Mute</button><button class="red" id="leave">Leave</button></div>
   <div id="st"></div>
 </div>
 
@@ -163,7 +164,35 @@ function onData(c,d){
   else if(d.t==='no'){toast(f+' declined')}
   else if(d.t==='in'){if(sess&&sess.id===d.sid){sess.m[f]=d.mc||f;addTile(f);cstat()}}
   else if(d.t==='bye'){if(sess&&sess.m[f]!==undefined)dropMember(f)}
+  else if(d.t==='f'){if(sess&&sess.m[f]!==undefined)gotFrame(f,d.d)}
+  else if(d.t==='fs'){if(sess)hideScr()}
 }
+/* ---------- live game screen share ---------- */
+var sharing=0,scT=0,scImg=new Image();
+scImg.onload=function(){var cv=$('scv');if(cv.width!==scImg.width||cv.height!==scImg.height){cv.width=scImg.width;cv.height=scImg.height}cv.getContext('2d').drawImage(scImg,0,0)};
+function hideScr(){$('scr').style.display='none';clearTimeout(scT)}
+function gotFrame(f,b){
+  if(typeof b!=='string'||b.length>200000)return;
+  $('scr').style.display='block';$('scn').textContent=((sess&&sess.m[f])||f)+"'s game screen";
+  scImg.src='data:image/jpeg;base64,'+b;
+  clearTimeout(scT);scT=setTimeout(hideScr,4000);
+}
+window.__gf=function(b){
+  if(!sharing||!sess)return;
+  Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){try{c.send({t:'f',d:b})}catch(e){}})});
+};
+function stopShare(){
+  if(!sharing)return;sharing=0;try{LeviPhone.shareStop()}catch(e){}
+  $('share').textContent='Share game';
+  if(sess)Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){try{c.send({t:'fs'})}catch(e){}})});
+}
+$('share').onclick=function(){
+  if(sharing){stopShare();return}
+  if(!window.LeviPhone||!LeviPhone.shareStart){toast('Not supported in this version');return}
+  var r='';try{r=LeviPhone.shareStart()}catch(e){r=''+e}
+  if(r!=='ok'){toast('Share failed: '+r);return}
+  sharing=1;$('share').textContent='Stop sharing';toast('Your game screen is now visible to people in this call');
+};
 function addFriend(f,mc){S.friends[f]=mc||f;S.out=S.out.filter(function(x){return x!==f});delete S.reqs[f];save();render()}
 
 /* ---------- main UI ---------- */
@@ -326,6 +355,7 @@ function dropMember(id){
   if(sess){delete sess.m[id];cstat()}
 }
 function leave(){
+  stopShare();hideScr();
   if(sess){Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){c.send({t:'bye'})})})}
   cancelAnimationFrame(raf);
   Object.keys(calls).forEach(function(id){try{calls[id].call&&calls[id].call.close()}catch(e){}try{calls[id].audio&&(calls[id].audio.srcObject=null)}catch(e){}});
