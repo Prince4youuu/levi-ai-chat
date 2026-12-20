@@ -63,7 +63,7 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v7";
+    private static final String MARK = "# defaults-v8";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
@@ -72,6 +72,7 @@ public final class PhoneOverlay {
             + "Call|call:|#7C3AED\n"
             + "SpotyMusic|music:|#1ED760\n"
             + "App Store|store:|#10B981\n"
+            + "Real Apps Setup|setup:|#64748B\n"
             + "Instagram App|app:com.instagram.android|#C026D3\n"
             + "YouTube App|app:com.google.android.youtube|#DC2626\n"
             + "WhatsApp App|app:com.whatsapp|#16A34A\n"
@@ -864,6 +865,7 @@ public final class PhoneOverlay {
             tile.addView(nm, nlp);
             if (a.link.startsWith("call:")) { letter.setText("\u260E"); letter.setTextSize(24); }
             else if (a.link.startsWith("music:")) { letter.setText("\u266B"); letter.setTextSize(24); }
+            else if (a.link.startsWith("setup:")) { letter.setText("\u2699"); letter.setTextSize(24); }
             else if (a.link.startsWith("store:")) { letter.setText("\u2B07"); letter.setTextSize(24); }
             else loadIcon(a, iv, letter);
             tile.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { launch(a); } });
@@ -894,6 +896,17 @@ public final class PhoneOverlay {
         if (a.link.startsWith("call:")) { openCall(); return; }
         if (a.link.startsWith("music:")) { openMusic(); return; }
         if (a.link.startsWith("store:")) { openStore(); return; }
+        if (a.link.startsWith("setup:")) {
+            try {
+                Intent i = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | 0x00001000);
+                ctx.startActivity(i);
+                toast("Turn ON: Enable freeform windows, then restart phone");
+            } catch (Throwable t) {
+                toast("Developer options off: Settings > About phone > tap Build number 7 times, then retry");
+            }
+            return;
+        }
         openUrl(a.link, a.desktop);
     }
 
