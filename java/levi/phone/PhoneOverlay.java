@@ -63,7 +63,7 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v6";
+    private static final String MARK = "# defaults-v9";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
@@ -727,7 +727,8 @@ public final class PhoneOverlay {
                 StringBuilder sb = new StringBuilder(DEFAULT_APPS);
                 List<AppItem> defs = parseApps(DEFAULT_APPS);
                 for (AppItem o : parseApps(text)) {
-                    boolean dup = false;
+                    boolean dup = o.link.equals("setup:") || o.link.equals("app:com.instagram.android") || o.link.equals("app:com.google.android.youtube")
+                            || o.link.equals("app:com.whatsapp") || o.link.equals("app:com.spotify.music") || o.link.equals("app:org.telegram.messenger");   // removed tiles
                     for (AppItem d : defs) if (d.name.equalsIgnoreCase(o.name) || d.link.equals(o.link)) dup = true;
                     if (!dup) sb.append(o.name).append('|').append(o.link).append('|').append(String.format("#%06X", o.color & 0xFFFFFF)).append(o.desktop ? "|desktop" : "").append('\n');
                 }
