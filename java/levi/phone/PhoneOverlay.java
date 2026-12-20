@@ -412,9 +412,9 @@ public final class PhoneOverlay {
         computeSize();
 
         root = new FrameLayout(ctx);
-        GradientDrawable body = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF153D32, 0xFF071B20});
+        GradientDrawable body = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xB30B1B3A, 0xB3050A1A});
         body.setCornerRadius(22 * dp);
-        body.setStroke(px(2), 0xFF9AF2BD);
+        body.setStroke(px(2), 0xFF4DA3FF);
         root.setBackground(body);
         root.setPadding(px(4), px(4), px(4), px(4));
 
@@ -426,7 +426,7 @@ public final class PhoneOverlay {
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable barBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF1F6B55, 0xFF2C9C75});
+        GradientDrawable barBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0x992563EB, 0x996366F1});
         barBg.setCornerRadius(14 * dp);
         bar.setBackground(barBg);
         bar.setPadding(px(8), px(3), px(4), px(3));
@@ -468,7 +468,7 @@ public final class PhoneOverlay {
         urlBox.setTextColor(Color.WHITE);
         urlBox.setHintTextColor(0xFF94A3B8);
         urlBox.setHint("Search or type a link");
-        urlBox.setBackground(rounded(0xFF0B2A25, 10));
+        urlBox.setBackground(rounded(0x55000000, 10));
         urlBox.setPadding(px(8), px(4), px(8), px(4));
         urlBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlBox.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -497,7 +497,7 @@ public final class PhoneOverlay {
 
         // content: home grid or web page
         content = new FrameLayout(ctx);
-        content.setBackground(rounded(0xFF071B20, 14));
+        content.setBackground(rounded(0x33000000, 14));
         homeFrame = new FrameLayout(ctx);
         wall = new LiveWall(ctx);
         homeFrame.addView(wall, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -555,10 +555,10 @@ public final class PhoneOverlay {
                 p.setShader(null);
                 c.drawBitmap(bmp, m, p);
             } else {
-                int c0 = mode == 2 ? 0xFF2A0F3D : 0xFF04201C, c2 = mode == 2 ? 0xFF1E1B4B : 0xFF0B2A25;
+                int c0 = mode == 2 ? 0xFF2A0F3D : 0xFF061A33, c2 = mode == 2 ? 0xFF1E1B4B : 0xFF0A1530;
                 p.setShader(new android.graphics.LinearGradient(0, 0, w * 0.4f, h, c0, c2, android.graphics.Shader.TileMode.CLAMP));
                 c.drawRect(0, 0, w, h, p);
-                int[] blob = mode == 2 ? new int[]{0xBE185D, 0x7C3AED, 0xF97316} : new int[]{0x10B981, 0x06B6D4, 0x34D399};
+                int[] blob = mode == 2 ? new int[]{0xBE185D, 0x7C3AED, 0xF97316} : new int[]{0x3B82F6, 0x06B6D4, 0x6366F1};
                 for (int i = 0; i < 3; i++) {
                     float cx = w * (0.5f + 0.4f * (float) Math.sin(t * 0.35f + i * 2.1f));
                     float cy = h * (0.5f + 0.35f * (float) Math.cos(t * 0.27f + i * 1.7f));
@@ -598,8 +598,8 @@ public final class PhoneOverlay {
         bubble.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(0xFF2C9C75);
-        g.setStroke(px(2), 0xFF9AF2BD);
+        g.setColor(0xCC2563EB);
+        g.setStroke(px(2), 0xFF4DA3FF);
         bubble.setBackground(g);
         try {
             Bitmap ib = BitmapFactory.decodeFile(new File(dataDir, "phone_icon.png").getPath());
@@ -1047,7 +1047,7 @@ public final class PhoneOverlay {
     private static void ensureWeb() {
         if (web != null) return;
         web = new WebView(ctx);
-        web.setBackgroundColor(0xFF071B20);
+        web.setBackgroundColor(0x00000000);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
