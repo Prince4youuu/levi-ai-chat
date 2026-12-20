@@ -2,11 +2,14 @@ name: Build Levi packs
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -107,3 +110,16 @@ jobs:
         with:
           name: virtual-phone-levipack
           path: dist/virtual-phone.levipack
+
+      - name: Publish packs to builds branch
+        run: |
+          mkdir -p /tmp/pub
+          cp dist/*.levipack /tmp/pub/
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git checkout --orphan builds
+          git rm -rf . -q || true
+          cp /tmp/pub/*.levipack .
+          git add *.levipack
+          git commit -q -m "Built packs for ${GITHUB_SHA}"
+          git push -f origin builds
