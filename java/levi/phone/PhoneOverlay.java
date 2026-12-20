@@ -63,7 +63,7 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v3";
+    private static final String MARK = "# defaults-v4";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
@@ -79,7 +79,12 @@ public final class PhoneOverlay {
             + "Google|https://www.google.com|#2563EB\n"
             + "Crunchyroll|https://www.crunchyroll.com|#F97316\n"
             + "WhatsApp|https://web.whatsapp.com|#16A34A|desktop\n"
-            + "Spotify|https://open.spotify.com|#15803D\n";
+            + "Spotify|https://open.spotify.com|#15803D\n"
+            + "Play Store|app:com.android.vending|#0F9D58\n"
+            + "Subway Surfers|https://poki.com/en/g/subway-surfers|#F59E0B\n"
+            + "Chess|https://www.chess.com/play/online|#65A30D\n"
+            + "Lichess|https://lichess.org|#374151\n"
+            + "Games|https://poki.com|#7C3AED\n";
     private static final int[] PALETTE = {0xFF2563EB, 0xFFDB2777, 0xFF16A34A, 0xFFF59E0B, 0xFF7C3AED, 0xFF0891B2, 0xFFEA580C};
 
     private static Handler main;
@@ -101,6 +106,8 @@ public final class PhoneOverlay {
     private static View customView;
     private static WebChromeClient.CustomViewCallback customCb;
 
+    private static int vw = 380;
+    private static LinearLayout zoomBox;
     private static boolean built, rootAttached, bubbleAttached, minimized, winFocusable, webShown, desktop;
     private static int sizeIdx = 1, wallIdx = 0;
     private static String appsPath = "";
@@ -817,6 +824,7 @@ public final class PhoneOverlay {
                 return u == null || !(u.startsWith("http://") || u.startsWith("https://") || u.startsWith("about:"));
             }
             @Override public void onPageFinished(WebView v, String u) {
+                applyVw();
                 if (u != null && !u.startsWith("about:") && !winFocusable) urlBox.setText(u);
                 v.evaluateJavascript(
                         "(function(){if(window.__lp)return;window.__lp=1;"
@@ -830,6 +838,7 @@ public final class PhoneOverlay {
             @Override public void onProgressChanged(WebView v, int p) {
                 if (progBar == null) return;
                 progBar.setProgress(p);
+                if (p >= 25) applyVw();
                 progBar.setVisibility(p < 100 && webShown ? View.VISIBLE : View.INVISIBLE);
             }
             @Override public void onPermissionRequest(final PermissionRequest req) {
@@ -864,12 +873,23 @@ public final class PhoneOverlay {
         });
         content.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         web.setVisibility(View.GONE);
+        zoomBox = new LinearLayout(ctx);
+        zoomBox.setOrientation(LinearLayout.VERTICAL);
+        zoomBox.addView(button("+", new View.OnClickListener() { @Override public void onClick(View v) { zoom(1); } }), wrap(0, 0, 0, 4));
+        zoomBox.addView(button("-", new View.OnClickListener() { @Override public void onClick(View v) { zoom(-1); } }), wrap(0, 0, 0, 0));
+        for (int i = 0; i < zoomBox.getChildCount(); i++) { View zb = zoomBox.getChildAt(i); zb.setBackground(rounded(0xCC111827, 10)); zb.setPadding(px(12), px(6), px(12), px(6)); ((TextView) zb).setTextSize(16); }
+        zoomBox.setAlpha(0.85f);
+        FrameLayout.LayoutParams zl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        zl.setMargins(0, 0, px(8), px(14));
+        content.addView(zoomBox, zl);
+        zoomBox.setVisibility(View.GONE);
     }
 
     private static void showWeb(boolean on) {
         webShown = on;
         if (on) ensureWeb();
         if (web != null) web.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (zoomBox != null) zoomBox.setVisibility(on ? View.VISIBLE : View.GONE);
         homeFrame.setVisibility(on ? View.GONE : View.VISIBLE);
     }
 
@@ -882,8 +902,24 @@ public final class PhoneOverlay {
         try { return "https://www.google.com/search?q=" + URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return null; }
     }
 
+    private static void applyVw() {
+        if (web == null) return;
+        String u = web.getUrl();
+        if (u == null || !u.startsWith("http") || u.contains("levi-call.app")) return;
+        web.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
+                + "m.setAttribute('content','width=" + vw + ",initial-scale=1,user-scalable=yes');})()", null);
+    }
+
+    private static void zoom(int dir) {
+        int base = desktop ? 1100 : 380;
+        vw = dir > 0 ? Math.max(180, Math.round(vw / 1.2f)) : Math.min(2400, Math.round(vw * 1.2f));
+        applyVw();
+        toast("Zoom " + Math.round(base * 100f / vw) + "%");
+    }
+
     private static void applyUa(boolean pc) {
         desktop = pc;
+        vw = pc ? 1100 : 380;
         if (web != null) web.getSettings().setUserAgentString(pc ? UA_DESKTOP : UA);
     }
 
