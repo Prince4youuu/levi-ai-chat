@@ -3105,7 +3105,12 @@ void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &dis
   }
   if (s.companion) {
     drawFriend(v, s, fx, fy, fk, t, emo, t < g_talkUntil.load());
-    drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
+    if (s.theme == 5) { // Gothic: a round-cornered dark bubble instead of the plain pill
+      dRect(v, L.pillChat.x, L.pillChat.y, L.pillChat.w, L.pillChat.h, 15.0f, 0xFF8B0000u);
+      dText(v, L.pillChat.x + 14.0f, L.pillChat.y + 7.0f, 15.0f, 0xFFE8D9C5u, "Chat");
+    } else {
+      drawButton(v, L.pillChat, th.accent, 0xFFFFFFFFu, "Chat", 15);
+    }
     if (g_barOpen.load()) {
     drawButton(v, L.pillHist, th.border, 0xFFFFFFFFu, "History", 15);
     drawButton(v, L.pillGame, th.accent, 0xFFFFFFFFu, "Games", 15);
