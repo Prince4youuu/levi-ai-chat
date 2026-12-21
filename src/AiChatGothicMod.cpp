@@ -2095,6 +2095,14 @@ ScreenLayout screenLayout(float W, float H) {
   return L;
 }
 
+// Gothic GUI: three tabs along the bottom of the full screen (History / Chat / Settings).
+Rect gothicTab(const ScreenLayout &L, int i) {
+  const float w = 118.0f, gap = 8.0f;
+  const float total = 3 * w + 2 * gap;
+  return {L.panel.x + (L.panel.w - total) / 2.0f + static_cast<float>(i) * (w + gap),
+          L.panel.y + L.panel.h - 33.0f, w, 27.0f};
+}
+
 // ---------------------------------------------------------------------------
 // Screen look: the AI can see a screenshot (from the gallery, or captured from the game)
 // ---------------------------------------------------------------------------
@@ -3064,7 +3072,13 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
     cursor = top - 8.0f;
   }
   if (scroll > 0) dText(v, ax + aw - 12, ay + 20, 14, th.accent, "older messages - drag down for newer", -1.0f);
-  dText(v, px + pw / 2, py + ph - 10, 14, th.hint, "Tap the bar to type | drag the chat to scroll | X = close", -2.0f);
+  if (s.theme == 5) {
+    static const char *tabNames[3] = {"History", "Chat", "Settings"};
+    for (int i = 0; i < 3; ++i)
+      drawButton(v, gothicTab(L, i), i == 1 ? th.accent : th.border, 0xFFE8D9C5u, tabNames[i], 14);
+  } else {
+    dText(v, px + pw / 2, py + ph - 10, 14, th.hint, "Tap the bar to type | drag the chat to scroll | X = close", -2.0f);
+  }
 }
 
 // The everyday view: she stands on your screen, her reply pops up above her head,
@@ -4866,6 +4880,18 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
         case 8: // tapped elsewhere on the big screen: just put the keyboard away
           uiStopTyping();
           break;
+        case 60: // History: scroll to the oldest messages
+          uiStopTyping();
+          g_scroll = 100000;
+          break;
+        case 61: // Chat: back to the newest message
+          uiStopTyping();
+          g_scroll = 0;
+          break;
+        case 62: // Settings: these live in the Levi menu
+          uiStopTyping();
+          addDisplay(false, "Settings: open the Levi menu and pick 'AI Chat Gothic Settings'.");
+          break;
         default:
           break;
         }
@@ -4896,6 +4922,9 @@ bool onTouchInner(const pl::input::TouchEvent &e) {
     else if (L.send.has(e.x, e.y)) target = 3;
     else if (L.input.has(e.x, e.y)) target = 4;
     else if (L.area.has(e.x, e.y)) target = 1;
+    else if (s.theme == 5 && gothicTab(L, 0).has(e.x, e.y)) target = 60;
+    else if (s.theme == 5 && gothicTab(L, 1).has(e.x, e.y)) target = 61;
+    else if (s.theme == 5 && gothicTab(L, 2).has(e.x, e.y)) target = 62;
     else target = 8;
   } else {
     const CompactLayout L = compactLayout(s, W, H);
