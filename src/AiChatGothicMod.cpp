@@ -5298,10 +5298,10 @@ public:
                          "The switch on this card does nothing.")
             .defaultEnabled(false)
             .hideInHudEditor(true)
-            .config("provider", "AI provider", ConfigType::Radio,
+            .config("provider", "Pick your AI (FREE ones are marked)", ConfigType::Radio,
                     std::to_string(s.provider),
                     "Claude,ChatGPT,Groq (free),Gemini (free),OpenRouter (free),Cerebras (free),Mistral (free)")
-            .config("editKey", "Show API key box", ConfigType::Toggle, "false")
+            .config("editKey", "Show key boxes (to paste your key)", ConfigType::Toggle, "false")
             .config("key0", "Key: Claude", ConfigType::Text, s.keys[0], "", "", "editKey")
             .config("key1", "Key: ChatGPT", ConfigType::Text, s.keys[1], "", "", "editKey")
             .config("key2", "Key: Groq (also used by Mic)", ConfigType::Text, s.keys[2], "", "", "editKey")
@@ -5309,9 +5309,9 @@ public:
             .config("key4", "Key: OpenRouter", ConfigType::Text, s.keys[4], "", "", "editKey")
             .config("key5", "Key: Cerebras", ConfigType::Text, s.keys[5], "", "", "editKey")
             .config("key6", "Key: Mistral (also used by Mic)", ConfigType::Text, s.keys[6], "", "", "editKey")
-            .config("model", "Model (blank = default)", ConfigType::Text, s.model)
-            .config("persona", "AI personality", ConfigType::Text, s.persona)
-            .config("logPanel", "Also show old chat log panel", ConfigType::Toggle,
+            .config("model", "Model (leave empty = easy default)", ConfigType::Text, s.model)
+            .config("persona", "How the AI talks", ConfigType::Text, s.persona)
+            .config("logPanel", "Also show the old chat log", ConfigType::Toggle,
                     s.showHud ? "true" : "false")
             .config("speak", "Voice: read replies out loud", ConfigType::Toggle,
                     s.speak ? "true" : "false")
@@ -5411,7 +5411,7 @@ public:
                          "The switch on this card does nothing.")
             .defaultEnabled(false)
             .hideInHudEditor(true)
-            .config("character", "Character", ConfigType::Radio,
+            .config("character", "Her look", ConfigType::Radio,
                     std::to_string(s.character), "Ghost,Chibi girl,My picture,Blocky (game style),Waifu stickers (cute)")
             .config("preset", "Apply doll look (pastel maid, cat ears)", ConfigType::Button, "true")
             .config("presetWaifu", "Use waifu stickers (big, cute, 16 faces)", ConfigType::Button, "true")
@@ -5443,15 +5443,15 @@ public:
                     "Bow,Flower,Cat ears,Star clip,Straw hat,None")
             .config("pet", "Pet", ConfigType::Radio, std::to_string(s.pet),
                     "None,Chick,Bunny,Kitty")
-            .config("friendX", "Friend position: left-right (%)", ConfigType::SliderInt,
+            .config("friendX", "Move her left / right (%)", ConfigType::SliderInt,
                     std::to_string(s.friendX), "0", "100")
-            .config("friendY", "Friend position: up-down (%)", ConfigType::SliderInt,
+            .config("friendY", "Move her up / down (%)", ConfigType::SliderInt,
                     std::to_string(s.friendY), "0", "100")
-            .config("friendSize", "Friend size (%)", ConfigType::SliderInt,
+            .config("friendSize", "Her size (%)", ConfigType::SliderInt,
                     std::to_string(s.friendSize), "50", "200")
-            .config("opacity", "Chat box opacity (lower = more see-through)", ConfigType::SliderInt,
+            .config("opacity", "Chat box see-through (lower = clearer)", ConfigType::SliderInt,
                     std::to_string(s.opacity), "10", "100")
-            .config("theme", "Chat colour theme", ConfigType::Radio,
+            .config("theme", "Colour (Gothic = dark)", ConfigType::Radio,
                     std::to_string(s.theme),
                     "Pastel pink,Lavender,Mint,Sky,Midnight,Gothic")
             .onConfigChanged(onConfigChanged)
