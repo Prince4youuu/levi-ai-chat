@@ -3012,8 +3012,35 @@ void drawGames(CmdList &v, const Theme &th, float W, float H) {
   }
 }
 
+// Gothic atmosphere: slow snow and dark falling petals (the "withering" look).
+// Stateless: every flake's position comes from its index and the clock.
+void drawSeasonFx(CmdList &v, float W, float H, double t, float strength) {
+  if (W <= 0.0f || H <= 0.0f) return;
+  const int count = 46;
+  for (int i = 0; i < count; ++i) {
+    const float fi = static_cast<float>(i);
+    const float seedX = std::fmod(fi * 0.6180339f, 1.0f);
+    const float seedY = std::fmod(fi * 0.3819660f + 0.25f, 1.0f);
+    const bool petal = (i % 3) == 0;
+    const float speed = petal ? 0.035f : 0.060f + 0.02f * std::fmod(fi * 0.7f, 1.0f);
+    const float sway = std::sin(static_cast<float>(t) * (0.6f + 0.1f * fi) + fi) * (petal ? 26.0f : 10.0f);
+    float fy = std::fmod(seedY + static_cast<float>(t) * speed, 1.0f);
+    float fx = std::fmod(seedX + 0.02f * std::sin(static_cast<float>(t) * 0.2f + fi), 1.0f);
+    if (fx < 0.0f) fx += 1.0f;
+    if (fy < 0.0f) fy += 1.0f;
+    const float x = fx * W + sway;
+    const float y = fy * H;
+    const float size = petal ? 6.0f + 3.0f * std::fmod(fi * 0.37f, 1.0f) : 1.5f + 2.0f * std::fmod(fi * 0.53f, 1.0f);
+    const uint32_t a = static_cast<uint32_t>(std::clamp(strength, 0.0f, 1.0f) * (petal ? 150.0f : 200.0f));
+    const uint32_t col = petal ? ((a << 24) | 0x5A2A7Au) : ((a << 24) | 0xEADCF5u);
+    if (petal) dRect(v, x, y, size * 1.6f, size, size * 0.5f, col);
+    else dCircle(v, x, y, size, col);
+  }
+}
+
 void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
                     const std::string &status, float W, float H, double t) {
+  if (s.theme == 5) drawSeasonFx(v, W, H, t, 0.9f);
   const ScreenLayout L = screenLayout(W, H);
   const float px = L.panel.x, py = L.panel.y, pw = L.panel.w, ph = L.panel.h;
   Theme th = kThemes[std::clamp(s.theme, 0, 5)];
@@ -3121,6 +3148,7 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
 // and a small typing bar appears at the top when you tap her.
 void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
                  const std::string &status, float W, float H, double t) {
+  if (s.theme == 5) drawSeasonFx(v, W, H, t, 0.45f);
   const CompactLayout L = compactLayout(s, W, H);
   Theme th = kThemes[std::clamp(s.theme, 0, 5)];
   th.input = fadeColor(th.input, gUiAlpha);
