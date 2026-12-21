@@ -355,6 +355,8 @@ void softShadow(CmdList &v, float x, float y, float w, float h, float rad) {
     dRect(v, x - static_cast<float>(i) * 3.0f, y - static_cast<float>(i) * 3.0f + 7.0f, w + static_cast<float>(i) * 6.0f,
           h + static_cast<float>(i) * 6.0f, rad + static_cast<float>(i) * 3.0f, 0x12000000u);
 }
+
+#include "ui_style.h"
 void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
   const float rad = std::min(r.h / 2, 16.0f);
   dRect(v, r.x, r.y + 3, r.w, r.h, rad, 0x55000000u);                           // drop shadow
@@ -1214,9 +1216,8 @@ void drawGames(CmdList &v, float W, float H) {
   std::lock_guard<std::mutex> lock(g_gameMutex);
   const Pal P = T();
   const uint32_t kAcc = P.accent, kBtn = P.btn;
-  softShadow(v, g.panel.x, g.panel.y, g.panel.w, g.panel.h, 20);
-  dRect(v, g.panel.x - 3, g.panel.y - 3, g.panel.w + 6, g.panel.h + 6, 22, T().border);
-  dRect(v, g.panel.x, g.panel.y, g.panel.w, g.panel.h, 20, T().bg);
+  uiFrame(v, g.panel, T().border, T().bg);
+  uiBadge(v, g.panel.x + 6, g.panel.y + 6, 17, T().border, 2);
   for (int i = 0; i < 4; ++i) gbtn(v, g.tab[i], g_gameKind == i ? kAcc : kBtn, kGameLabel[i]);
   button(v, g.close, 0xFFE5484Du, "Close", 16);
   const float bx = g.board.x, by = g.board.y, cs = g.cell;
@@ -1432,9 +1433,8 @@ void draw() {
   if (g_enabled.load() && g_open.load()) {
     const Lay l = layout(W, H, btnCount());
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    softShadow(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16);
-    dRect(v, l.panel.x - 2, l.panel.y - 2, l.panel.w + 4, l.panel.h + 4, 18, T().border);
-    dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16, T().bg);
+    uiFrame(v, l.panel, T().border, T().bg, 16);
+    uiBadge(v, l.panel.x + 6, l.panel.y + 6, 17, T().border, 2);
     const std::string tp = topic();
     std::vector<Msg> msgs;
     std::vector<Friend> friends;

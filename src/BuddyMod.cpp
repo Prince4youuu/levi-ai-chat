@@ -592,6 +592,8 @@ void softShadow(CmdList &v, float x, float y, float w, float h, float rad) {
     dRect(v, x - static_cast<float>(i) * 3.0f, y - static_cast<float>(i) * 3.0f + 7.0f, w + static_cast<float>(i) * 6.0f,
           h + static_cast<float>(i) * 6.0f, rad + static_cast<float>(i) * 3.0f, 0x12000000u);
 }
+
+#include "ui_style.h"
 void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
   const float rad = std::min(r.h / 2, 16.0f);
   dRect(v, r.x, r.y + 3, r.w, r.h, rad, 0x55000000u);                           // drop shadow
@@ -1002,10 +1004,9 @@ void render() {
   }
   if (g_enabled.load() && g_panel) {
     const Lay l = layout(W, H);
-    softShadow(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16);
-    dRect(v, l.panel.x - 2, l.panel.y - 2, l.panel.w + 4, l.panel.h + 4, 18, 0xFFF472B6u);
-    dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 16, 0xF8FFF6FBu);
+    uiFrame(v, l.panel, 0xFFF472B6u, 0xF8FFF6FBu, 16);
     dRect(v, l.panel.x, l.panel.y, l.panel.w, 40, 16, 0xFFFBCFE8u);
+    uiBadge(v, l.panel.x + 6, l.panel.y + 6, 17, 0xFFF472B6u, 1);
     dText(v, l.panel.x + 40, l.panel.y + 29, 21, 0xFF9D3C7E, "Buddy Pack");
     drawStar(v, l.panel.x + 22, l.panel.y + 20, 8, t);
     button(v, l.close, 0xFFE5484Du, "Close", 14);

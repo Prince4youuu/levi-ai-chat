@@ -2074,6 +2074,8 @@ struct Rect {
   bool has(float px, float py) const { return px >= x && px <= x + w && py >= y && py <= y + h; }
 };
 
+#include "ui_style.h"
+
 struct ScreenLayout {
   Rect panel, close, input, send, area;
   float leftW;
@@ -2898,8 +2900,8 @@ void drawGames(CmdList &v, const Theme &th, float W, float H) {
   const GameLay g = gameLayout(W, H);
   std::lock_guard<std::mutex> lock(g_gameMutex);
   const float a = std::max(0.78f, gUiAlpha);
-  dRect(v, g.panel.x - 3, g.panel.y - 3, g.panel.w + 6, g.panel.h + 6, 22, fadeColor(th.border, a));
-  dRect(v, g.panel.x, g.panel.y, g.panel.w, g.panel.h, 20, fadeColor(th.bg, a));
+  uiFrame(v, g.panel, fadeColor(th.border, a), fadeColor(th.bg, a));
+  uiBadge(v, g.panel.x + 6, g.panel.y + 6, 17, th.accent, 0);
   drawButton(v, g.tab[0], g_gameKind == 0 ? th.accent : th.border, 0xFFFFFFFFu, "Chess", 18);
   drawButton(v, g.tab[1], g_gameKind == 1 ? th.accent : th.border, 0xFFFFFFFFu, "2048", 18);
   drawButton(v, g.close, 0xFFE5484Du, 0xFFFFFFFFu, "Close", 17);
@@ -2972,8 +2974,8 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
   th.bubAI = fadeColor(th.bubAI, gUiAlpha); th.bubUser = fadeColor(th.bubUser, gUiAlpha);
   th.input = fadeColor(th.input, gUiAlpha); th.border = fadeColor(th.border, 0.4f + 0.6f * gUiAlpha);
   const std::string who = charNameOf(s);
-  dRect(v, px - 2, py - 2, pw + 4, ph + 4, 20, th.border);
-  dRect(v, px, py, pw, ph, 18, th.bg);
+  uiFrame(v, L.panel, th.border, th.bg, 18);
+  uiBadge(v, px + 6, py + 6, 17, th.accent, 0);
   dRect(v, px, py, pw, 46, 18, th.title);
 
   const int emo = currentEmotion(t);

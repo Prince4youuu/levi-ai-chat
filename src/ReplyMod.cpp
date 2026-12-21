@@ -450,6 +450,8 @@ void softShadow(CmdList &v, float x, float y, float w, float h, float rad) {
     dRect(v, x - static_cast<float>(i) * 3.0f, y - static_cast<float>(i) * 3.0f + 7.0f, w + static_cast<float>(i) * 6.0f,
           h + static_cast<float>(i) * 6.0f, rad + static_cast<float>(i) * 3.0f, 0x12000000u);
 }
+
+#include "ui_style.h"
 void button(CmdList &v, const Rect &r, uint32_t bg, const std::string &label, float size = 15) {
   const float rad = std::min(r.h / 2, 16.0f);
   dRect(v, r.x, r.y + 3, r.w, r.h, rad, 0x55000000u);                           // drop shadow
@@ -500,12 +502,11 @@ void draw() {
       status = g_status; seen = g_seen; idea = g_idea; copied = g_copied;
       for (int i = 0; i < 3; ++i) rep[i] = g_replies[i];
     }
-    softShadow(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 20);
-    dRect(v, l.panel.x - 3, l.panel.y - 3, l.panel.w + 6, l.panel.h + 6, 22, 0xFF3FB8AFu);
-    dRect(v, l.panel.x, l.panel.y, l.panel.w, l.panel.h, 20, 0xF0101820u);
+    uiFrame(v, l.panel, 0xFF3FB8AFu, 0xF0101820u);
     dRect(v, l.panel.x, l.panel.y, l.panel.w, 46, 20, 0xFF16424Cu);
     dRect(v, l.panel.x, l.panel.y + 24, l.panel.w, 22, 0, 0xFF16424Cu);
-    dText(v, l.panel.x + 16, l.panel.y + 34, 24, 0xFFFFFFFFu, "Reply Helper");
+    uiBadge(v, l.panel.x + 30, l.panel.y + 26, 17, 0xFF3FB8AFu, 4);
+    dText(v, l.panel.x + 58, l.panel.y + 34, 24, 0xFFFFFFFFu, "Reply Helper");
     button(v, l.close, 0xFFE5484Du, "Close", 15);
     const bool busy = g_busy.load();
     button(v, l.read, busy ? 0xFF4A5A66u : 0xFF16A394u, busy ? "Reading..." : "Read chat", 18);
