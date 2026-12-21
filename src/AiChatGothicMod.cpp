@@ -94,7 +94,7 @@ struct Settings {
   bool lookLive = false; // capture the game screen directly (experimental)
   std::string name;      // friend's name (empty = default)
   int hairColor = 0, hairStyle = 0, eyeColor = 0, outfit = 0;
-  int accessory = 0, pet = 1, theme = 0;
+  int accessory = 0, pet = 1, theme = 5;
   int friendX = 88, friendY = 40, friendSize = 100; // where she stands (percent)
   int mode = 2;          // 0 = stay, 1 = fly like a bee, 2 = walk with me
   bool picKey = true;    // cut the background out of my picture
@@ -382,7 +382,7 @@ void loadSettings() {
     else if (k == "outfit") s.outfit = std::clamp(toInt(v, 0), 0, 8);
     else if (k == "accessory") s.accessory = std::clamp(toInt(v, 0), 0, 5);
     else if (k == "pet") s.pet = std::clamp(toInt(v, 1), 0, 3);
-    else if (k == "theme") s.theme = std::clamp(toInt(v, 0), 0, 4);
+    else if (k == "theme") s.theme = std::clamp(toInt(v, 0), 0, 5);
     else if (k == "friendX") s.friendX = std::clamp(toInt(v, 88), 0, 100);
     else if (k == "friendY") s.friendY = std::clamp(toInt(v, 40), 0, 100);
     else if (k == "friendSize") s.friendSize = std::clamp(toInt(v, 100), 50, 200);
@@ -2057,7 +2057,7 @@ struct Theme {
   uint32_t border, bg, title, titleText, area, bubAI, bubAIText, bubUser, bubUserText, input,
       inputText, hint, accent;
 };
-const Theme kThemes[5] = {
+const Theme kThemes[6] = {
     {0xFFFF8FB8u, 0xF5FFF1F7u, 0xFFFFB3D1u, 0xFF7A2E55u, 0x66FFFFFFu, 0xFFFFFFFFu, 0xFF5A3A55u,
      0xFFFF8FB8u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF5A3A55u, 0xFFB07A9Eu, 0xFFE0508Fu},
     {0xFFA98BF2u, 0xF5F5F0FFu, 0xFFCDBBFFu, 0xFF4A3380u, 0x66FFFFFFu, 0xFFFFFFFFu, 0xFF4A3A6Au,
@@ -2067,7 +2067,10 @@ const Theme kThemes[5] = {
     {0xFF6DB8F0u, 0xF5EEF8FFu, 0xFF9BD0FAu, 0xFF1F4F7Au, 0x66FFFFFFu, 0xFFFFFFFFu, 0xFF2E4A66u,
      0xFF5AA9EEu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF2E4A66u, 0xFF7A9DBBu, 0xFF2F86D6u},
     {0xFF8A7CFFu, 0xF015172Bu, 0xFF2B2F5Cu, 0xFFFFFFFFu, 0x33000000u, 0xFF353A72u, 0xFFFFFFFFu,
-     0xFF6A5BE0u, 0xFFFFFFFFu, 0xFF23264Au, 0xFFFFFFFFu, 0xFF8F93C9u, 0xFFFFE680u}};
+     0xFF6A5BE0u, 0xFFFFFFFFu, 0xFF23264Au, 0xFFFFFFFFu, 0xFF8F93C9u, 0xFFFFE680u},
+    // Gothic: near-black, blood red edges, bone-white text
+    {0xFF8B0000u, 0xF2120A14u, 0xFF2A0A14u, 0xFFE8D9C5u, 0x66000000u, 0xFF24121Cu, 0xFFE8D9C5u,
+     0xFF6E0F1Eu, 0xFFF5E6D3u, 0xFF1B0F17u, 0xFFE8D9C5u, 0xFF7A5C66u, 0xFFB0122Eu}};
 
 struct Rect {
   float x = 0, y = 0, w = 0, h = 0;
@@ -2969,7 +2972,7 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
                     const std::string &status, float W, float H, double t) {
   const ScreenLayout L = screenLayout(W, H);
   const float px = L.panel.x, py = L.panel.y, pw = L.panel.w, ph = L.panel.h;
-  Theme th = kThemes[std::clamp(s.theme, 0, 4)];
+  Theme th = kThemes[std::clamp(s.theme, 0, 5)];
   th.bg = fadeColor(th.bg, gUiAlpha); th.title = fadeColor(th.title, gUiAlpha); th.area = fadeColor(th.area, gUiAlpha);
   th.bubAI = fadeColor(th.bubAI, gUiAlpha); th.bubUser = fadeColor(th.bubUser, gUiAlpha);
   th.input = fadeColor(th.input, gUiAlpha); th.border = fadeColor(th.border, 0.4f + 0.6f * gUiAlpha);
@@ -3069,7 +3072,7 @@ void drawChatScreen(CmdList &v, const Settings &s, const std::vector<ChatLine> &
 void drawCompact(CmdList &v, const Settings &s, const std::vector<ChatLine> &display,
                  const std::string &status, float W, float H, double t) {
   const CompactLayout L = compactLayout(s, W, H);
-  Theme th = kThemes[std::clamp(s.theme, 0, 4)];
+  Theme th = kThemes[std::clamp(s.theme, 0, 5)];
   th.input = fadeColor(th.input, gUiAlpha);
   const uint32_t rawBorder = th.border;
   th.border = fadeColor(th.border, 0.4f + 0.6f * gUiAlpha);
@@ -3277,7 +3280,7 @@ void refreshHud() {
   }
 
   drawCompact(cmds, s, display, status, surface.width, surface.height, t);
-  if (g_gameOpen) drawGames(cmds, kThemes[std::clamp(s.theme, 0, 4)], surface.width, surface.height);
+  if (g_gameOpen) drawGames(cmds, kThemes[std::clamp(s.theme, 0, 5)], surface.width, surface.height);
   pl::modmenu::submitDrawCommands(kModuleId, cmds);
 }
 
@@ -5069,7 +5072,7 @@ void onConfigChanged(std::string_view moduleId, std::string_view key,
     else if (key == "outfit") g_settings.outfit = std::clamp(toInt(value, 0), 0, 8);
     else if (key == "accessory") g_settings.accessory = std::clamp(toInt(value, 0), 0, 5);
     else if (key == "pet") g_settings.pet = std::clamp(toInt(value, 1), 0, 3);
-    else if (key == "theme") g_settings.theme = std::clamp(toInt(value, 0), 0, 4);
+    else if (key == "theme") g_settings.theme = std::clamp(toInt(value, 0), 0, 5);
     else if (key == "friendX") g_settings.friendX = std::clamp(toInt(value, 88), 0, 100);
     else if (key == "friendY") g_settings.friendY = std::clamp(toInt(value, 40), 0, 100);
     else if (key == "friendSize") g_settings.friendSize = std::clamp(toInt(value, 100), 50, 200);
@@ -5254,7 +5257,10 @@ public:
     // "Show API key box".
     const bool settingsOk =
         pl::modmenu::ModuleBuilder(kSettingsId, "AI Chat Gothic Settings")
-            .description("Provider, API key and look of the chat. "
+            .description("FREE keys: Groq console.groq.com/keys | Gemini aistudio.google.com/app/apikey | "
+                         "Mistral console.mistral.ai/api-keys | Cerebras cloud.cerebras.ai | "
+                         "PAID: Claude console.anthropic.com/settings/keys | ChatGPT platform.openai.com/api-keys. "
+                         "Provider, API key and look of the chat. "
                          "The switch on this card does nothing.")
             .defaultEnabled(false)
             .hideInHudEditor(true)
@@ -5413,7 +5419,7 @@ public:
                     std::to_string(s.opacity), "10", "100")
             .config("theme", "Chat colour theme", ConfigType::Radio,
                     std::to_string(s.theme),
-                    "Pastel pink,Lavender,Mint,Sky,Midnight")
+                    "Pastel pink,Lavender,Mint,Sky,Midnight,Gothic")
             .onConfigChanged(onConfigChanged)
             .registerModule();
     const bool musicOk =
