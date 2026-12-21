@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>AI Imagine</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;background:linear-gradient(#1b1240,#090a1a 60%);color:#eef0ff;font:13px/1.3 system-ui,sans-serif}
+#w{padding:10px 10px 18px}
+h1{font-size:17px;margin:0 0 2px;color:#c4b5fd}
+.sub{color:#9aa0c8;font-size:11px;margin-bottom:8px}
+textarea,input{width:100%;padding:9px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.07);color:#fff;font:14px system-ui;outline:none}
+textarea{height:74px;resize:none}
+label{display:block;margin:9px 0 4px;color:#a5b4fc;font-size:11px}
+.ch{display:flex;gap:6px;flex-wrap:wrap}
+.ch span{padding:6px 11px;border-radius:14px;background:rgba(255,255,255,.08);font-size:12px}
+.ch span.on{background:#7c3aed;color:#fff;font-weight:700}
+#go{width:100%;margin-top:11px;border:0;border-radius:14px;padding:12px;font:700 15px system-ui;color:#fff;background:linear-gradient(90deg,#6366f1,#a855f7)}
+#go:disabled{opacity:.55}
+#st{margin:9px 2px;text-align:center;color:#c7d2fe;font-size:12px}
+#img{width:100%;border-radius:14px;display:none;margin-top:4px;background:#000}
+.row{display:flex;gap:8px;margin-top:8px}.row button{flex:1;border:0;border-radius:12px;padding:10px;color:#fff;background:rgba(255,255,255,.1);font:600 12px system-ui}
+details{margin-top:10px;color:#9aa0c8;font-size:11px}
+</style></head><body><div id="w">
+<h1>AI Imagine</h1><div class="sub">Type what you want, a free AI paints it. No key needed.</div>
+<textarea id="p" placeholder="What do you want to see?"></textarea>
+<label>Style</label><div class="ch" id="sty"></div>
+<label>Size</label><div class="ch" id="siz"></div>
+<button id="go">Make picture</button>
+<div id="st">Type what you want to see, then tap Make picture.</div>
+<img id="img" alt="">
+<div class="row" id="ex" style="display:none"><button id="yt">Search on YouTube</button><button id="op">Open full size</button></div>
+<details><summary>Pollinations key (optional, only if the free one stops)</summary><label>Key</label><input id="k" placeholder="paste key"><div style="margin-top:6px">Free key: auth.pollinations.ai</div></details>
+</div>
+<script>
+var STY=[["Anime","anime style, vibrant, detailed, masterpiece"],["Realistic photo","ultra realistic photo, natural light, sharp focus"],["Pixel art","pixel art, 16-bit, retro game sprite"],["Minecraft blocky","minecraft style, blocky voxel world, cubes"],["Fantasy painting","fantasy digital painting, epic, dramatic light"],["Cute chibi","cute chibi kawaii illustration, pastel colors"],["Plain",""]];
+var SIZ=[["Square",640,640],["Wide",768,432],["Tall",448,768]];
+var st=0,sz=0,busy=0,cur='';
+function $(i){return document.getElementById(i)}
+try{var s=JSON.parse(localStorage.getItem('imag')||'{}');st=s.st|0;sz=s.sz|0;$('k').value=s.k||'';$('p').value=s.p||''}catch(e){}
+function save(){try{localStorage.setItem('imag',JSON.stringify({st:st,sz:sz,k:$('k').value,p:$('p').value}))}catch(e){}}
+function chips(id,arr,get,set){var el=$(id);el.innerHTML='';arr.forEach(function(a,i){var b=document.createElement('span');b.textContent=a[0];b.className=get()===i?'on':'';b.onclick=function(){set(i);save();chips(id,arr,get,set)};el.appendChild(b)})}
+chips('sty',STY,function(){return st},function(i){st=i});chips('siz',SIZ,function(){return sz},function(i){sz=i});
+$('p').oninput=save;$('k').oninput=save;
+function msg(m){$('st').textContent=m}
+$('go').onclick=function(){
+  if(busy)return;var p=$('p').value.trim();
+  if(!p){msg('Type a prompt first.');return}
+  busy=1;$('go').disabled=true;msg('Painting your picture... (10-40 sec)');
+  var full=p+(STY[st][1]?', '+STY[st][1]:''),key=$('k').value.trim();
+  var q='?width='+SIZ[sz][1]+'&height='+SIZ[sz][2]+'&nologo=true&seed='+Math.floor(Math.random()*1000000);
+  var url,h={};
+  if(key){url='https://gen.pollinations.ai/image/'+encodeURIComponent(full)+q;h.Authorization='Bearer '+key}
+  else url='https://image.pollinations.ai/prompt/'+encodeURIComponent(full)+q;
+  function done(ok,m){busy=0;$('go').disabled=false;msg(ok?'Done! Tap Make picture again for a new one.':m)}
+  function showUrl(u,ok){var im=$('img');im.onload=function(){im.style.display='block';$('ex').style.display='flex';cur=url;done(true)};im.onerror=function(){done(false,'Got a reply, but it was not a picture. Try again.')};im.src=u}
+  fetch(url,{headers:h}).then(function(r){
+    if(r.status===429){done(false,'Too many requests. Wait ~20 seconds and try again.');return}
+    if(r.status===401||r.status===403){done(false,'The free service asked for a key (error '+r.status+'). Get a free key at auth.pollinations.ai and paste it below.');return}
+    if(!r.ok){done(false,'Server error '+r.status+'. Try again in a bit.');return}
+    return r.blob().then(function(b){showUrl(URL.createObjectURL(b))})
+  }).catch(function(){
+    if(!key)showUrl(url);else done(false,'Network error. Check your internet.')
+  });
+};
+$('yt').onclick=function(){location.href='https://m.youtube.com/results?search_query='+encodeURIComponent($('p').value.trim()||'minecraft')};
+$('op').onclick=function(){if(cur)location.href=cur};
+</script></body></html>

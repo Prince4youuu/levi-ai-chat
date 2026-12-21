@@ -63,13 +63,14 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v10";
+    private static final String MARK = "# defaults-v11";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
             + "# add |desktop at the end to open a site in desktop mode. Long-press a tile to remove it.\n"
             + MARK + "\n"
             + "Call|call:|#7C3AED\n"
+            + "AI Imagine|imagine:|#8B5CF6\n"
             + "SpotyMusic|music:|#1ED760\n"
             + "App Store|store:|#10B981\n"
             + "Discord|https://discord.com/login|#5865F2|desktop\n"
@@ -147,7 +148,7 @@ public final class PhoneOverlay {
     private static void applyAdJs() {
         if (web == null || !adBlock) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-store.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){if(window.__lpad)return;window.__lpad=1;"
             + "var st=document.createElement('style');st.textContent=\"" + AD_CSS.replace("\"", "\\\"") + "\";(document.head||document.documentElement).appendChild(st);"
             + "if(/youtube\\.com$/.test(location.hostname)){setInterval(function(){try{"
@@ -906,6 +907,7 @@ public final class PhoneOverlay {
             nlp.topMargin = px(3);
             tile.addView(nm, nlp);
             if (a.link.startsWith("call:")) { letter.setText("\u260E"); letter.setTextSize(24); }
+            else if (a.link.startsWith("imagine:")) { letter.setText("\u2728"); letter.setTextSize(24); }
             else if (a.link.startsWith("music:")) { letter.setText("\u266B"); letter.setTextSize(24); }
             else if (a.link.startsWith("store:")) { letter.setText("\u2B07"); letter.setTextSize(24); }
             else loadIcon(a, iv, letter);
@@ -935,6 +937,7 @@ public final class PhoneOverlay {
     private static void launch(AppItem a) {
         if (a.link.startsWith("app:")) { launchPackage(a.link.substring(4).trim(), a.name); return; }
         if (a.link.startsWith("call:")) { openCall(); return; }
+        if (a.link.startsWith("imagine:")) { openImagine(); return; }
         if (a.link.startsWith("music:")) { openMusic(); return; }
         if (a.link.startsWith("store:")) { openStore(); return; }
         openUrl(a.link, a.desktop);
@@ -1168,6 +1171,19 @@ public final class PhoneOverlay {
         } catch (Throwable t) { toast("Store error: " + t); }
     }
 
+    private static void openImagine() {
+        try {
+            File f = new File(dataDir, "phone_imagine.html");
+            if (!f.exists()) { toast("Imagine page missing"); return; }
+            showWeb(true);
+            applyUa(false);
+            if (zoomBox != null) zoomBox.setVisibility(View.GONE);
+            titleTv.setText("AI Imagine");
+            urlBox.setText("");
+            web.loadDataWithBaseURL("https://levi-imagine.app/", readAll(f), "text/html", "UTF-8", null);
+        } catch (Throwable t) { toast("Imagine error: " + t); }
+    }
+
     private static void openMusic() {
         try {
             File f = new File(dataDir, "phone_music.html");
@@ -1370,7 +1386,7 @@ public final class PhoneOverlay {
     private static void applyVw() {
         if (web == null) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-store.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){window.__lpvw=" + vw + ";function f(){var m=document.querySelector('meta[name=viewport]');"
                 + "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
                 + "var c='width='+window.__lpvw+',initial-scale=1,user-scalable=yes';if(m.getAttribute('content')!==c)m.setAttribute('content',c);}"
