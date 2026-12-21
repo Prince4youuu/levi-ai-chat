@@ -126,3 +126,19 @@ jobs:
         with:
           name: mystic-suite-levipack
           path: dist/mystic-suite.levipack
+
+      - name: Package AI Chat Gothic
+        run: |
+          mkdir -p dist/ai-chat-gothic
+          cp build/out/libai_chat_gothic.so dist/ai-chat-gothic/
+          cp manifest_gothic.json dist/ai-chat-gothic/manifest.json
+          cp icons/ai_chat.png dist/ai-chat-gothic/icon.png
+          cd dist/ai-chat-gothic
+          zip -r ../ai-chat-gothic.levipack icon.png manifest.json libai_chat_gothic.so
+          cd ..
+          unzip -l ai-chat-gothic.levipack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-chat-gothic-levipack
+          path: dist/ai-chat-gothic.levipack

@@ -180,3 +180,21 @@ target_link_options(mystic_suite PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(mystic_suite PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
 
+
+# ---- seventh pack: AI Chat Gothic (copy of AI Chat, separate ids and settings) ----
+add_library(ai_chat_gothic SHARED src/AiChatGothicMod.cpp)
+target_include_directories(ai_chat_gothic PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include"
+    "${stb_SOURCE_DIR}")
+target_compile_definitions(ai_chat_gothic PRIVATE FMT_HEADER_ONLY=1)
+target_compile_options(ai_chat_gothic PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(ai_chat_gothic PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(ai_chat_gothic PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(ai_chat_gothic PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(ai_chat_gothic PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")

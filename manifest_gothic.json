@@ -1,0 +1,10 @@
+{
+  "type": "preload-native",
+  "name": "AI Chat Gothic",
+  "author": "You",
+  "version": "1.0.0",
+  "entry": "libai_chat_gothic.so",
+  "minecraft_versions": [],
+  "description": "Gothic-style AI chat. A copy of AI Chat with its own look.",
+  "icon": "icon.png"
+}
