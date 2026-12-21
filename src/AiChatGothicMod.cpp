@@ -44,6 +44,7 @@
 #include <pl/Input.hpp>
 #include <pl/ModMenu.hpp>
 #include <pl/ModMenuConfig.hpp>
+#include "AiChatGothicFrames.h"
 
 namespace {
 
@@ -89,7 +90,7 @@ struct Settings {
   int voicePitch = 100;  // percent
   int voiceRate = 100;   // percent
   int ver = 0;           // settings version (2 = waifu stickers are the default look)
-  int character = 4;     // 0 = ghost Boo, 1 = girl Mimi, 2 = my own picture
+  int character = 2;     // 0 = ghost Boo, 1 = girl Mimi, 2 = my own picture (Gothic girl by default)
   bool closeMenu = true; // close the mod menu after Send
   bool lookLive = false; // capture the game screen directly (experimental)
   std::string name;      // friend's name (empty = default)
@@ -387,7 +388,7 @@ void loadSettings() {
     else if (k == "friendY") s.friendY = std::clamp(toInt(v, 40), 0, 100);
     else if (k == "friendSize") s.friendSize = std::clamp(toInt(v, 100), 50, 200);
   }
-  if (s.ver < 2) s.character = 4; // upgrade: switch to the new waifu stickers once
+  if (s.ver < 2) s.character = 2; // upgrade: start with the Gothic girl
   if (!s.apiKey.empty() && s.keys[std::clamp(s.provider, 0, 6)].empty()) s.keys[std::clamp(s.provider, 0, 6)] = s.apiKey;
   if (!s.voiceKey.empty() && s.keys[2].empty()) s.keys[2] = s.voiceKey;
   s.apiKey.clear();
@@ -1328,6 +1329,41 @@ bool decodePicture(int slot, const std::vector<unsigned char> &bytes, bool remov
     g_pic[slot].ready = true;
   }
   return true;
+}
+
+// Base64 -> bytes (for the girl pictures built into the module).
+std::vector<unsigned char> base64Decode(const char *in) {
+  std::vector<unsigned char> out;
+  int val = 0, bits = -8;
+  for (const char *p = in; *p; ++p) {
+    const char c = *p;
+    int v;
+    if (c >= 'A' && c <= 'Z') v = c - 'A';
+    else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+    else if (c >= '0' && c <= '9') v = c - '0' + 52;
+    else if (c == '+') v = 62;
+    else if (c == '/') v = 63;
+    else continue;
+    val = (val << 6) | v;
+    bits += 6;
+    if (bits >= 0) {
+      out.push_back(static_cast<unsigned char>((val >> bits) & 0xFF));
+      bits -= 8;
+    }
+  }
+  return out;
+}
+
+// Fill any empty picture slot with the built-in Gothic girl, so she shows up with no setup.
+void loadGothicFrames() {
+  for (int slot = 0; slot < 6; ++slot) {
+    {
+      std::lock_guard<std::mutex> lock(g_picMutex);
+      if (g_pic[slot].ready) continue;
+    }
+    const std::vector<unsigned char> bytes = base64Decode(kGothicFrameB64[slot]);
+    decodePicture(slot, bytes, false);
+  }
 }
 
 bool loadPictureFile(int slot, bool removeBg) {
@@ -5251,6 +5287,7 @@ public:
     }
     g_settingsPath = (context.dataDir() / "settings_gothic.txt").string();
     loadSettings();
+    loadGothicFrames();
     {
       std::lock_guard<std::mutex> wl(g_mutex);
       loadPlaylist();
