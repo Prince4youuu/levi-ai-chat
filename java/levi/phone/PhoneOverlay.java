@@ -688,6 +688,18 @@ public final class PhoneOverlay {
         try { ((InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(), 0); } catch (Throwable ignored) {}
     }
 
+    /** WebView.getUrl() may only run on the UI thread, but JavaScript bridge methods run on another thread. */
+    private static String urlOnUi() {
+        try {
+            if (web == null) return null;
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return web.getUrl();
+            final java.util.concurrent.FutureTask<String> ft = new java.util.concurrent.FutureTask<String>(new java.util.concurrent.Callable<String>() {
+                @Override public String call() { try { return web != null ? web.getUrl() : null; } catch (Throwable t) { return null; } } });
+            ui(ft);
+            return ft.get(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable t) { return null; }
+    }
+
     /** Called from page JavaScript when a text field gains / loses focus. */
     public static final class Bridge {
         @JavascriptInterface public String micStatus() {
@@ -695,12 +707,12 @@ public final class PhoneOverlay {
             catch (Throwable t) { return "unknown"; }
         }
         @JavascriptInterface public void askMic() { ui(new Runnable() { @Override public void run() { askMic(); } }); }
-        private boolean callPage() { return web != null && web.getUrl() != null && web.getUrl().startsWith("https://levi-call.app"); }
+        private boolean callPage() { String u = urlOnUi(); return u != null && u.startsWith("https://levi-call.app"); }
         @JavascriptInterface public String shareStart() { if (!callPage()) return "not allowed"; return startShare(); }
         @JavascriptInterface public void shareStop() { stopShare(); }
         @JavascriptInterface public String micStart() { if (!callPage()) return "not allowed"; return startNativeMic(); }
         @JavascriptInterface public void micStop() { stopNativeMic(); }
-        private boolean trusted() { return web != null && web.getUrl() != null && web.getUrl().startsWith("https://levi-store.app"); }
+        private boolean trusted() { String u = urlOnUi(); return u != null && u.startsWith("https://levi-store.app"); }
         @JavascriptInterface public void getApp(final String pkg) {
             if (!trusted() || pkg == null || !pkg.matches("[A-Za-z0-9_.]{3,80}")) return;
             ui(new Runnable() { @Override public void run() { playStore("market://details?id=" + pkg, "https://play.google.com/store/apps/details?id=" + pkg); } });
