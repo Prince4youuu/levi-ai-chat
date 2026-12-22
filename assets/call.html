@@ -290,12 +290,16 @@ function mic(){
   });
 }
 function micErr(e){
-  var n=(e&&e.name)||'error';
+  var n=(e&&e.name)||'error',m=(e&&e.message)||'';
   try{if(window.LeviPhone&&LeviPhone.askMic)LeviPhone.askMic()}catch(x){}
-  if(n==='NotAllowedError')toast('Microphone blocked. Allow it for the game app, then try again');
-  else if(n==='NotReadableError')toast('Mic is busy or cannot start. Close other apps using the mic (voice chat / recorder) and try again');
-  else if(n==='NotFoundError')toast('No microphone found');
-  else toast('Mic problem: '+n);
+  var t;
+  if(n==='NotAllowedError')t='Microphone blocked. Allow it for the game app, then try again';
+  else if(n==='NotReadableError')t='Mic cannot start';
+  else if(n==='NotFoundError')t='No microphone found';
+  else t='Mic problem: '+n;
+  var full=t+(m?'\n'+m:'');
+  var d=$('dbg');if(d)d.textContent=full;
+  var to=$('toast');to.textContent=full;to.style.display='block';clearTimeout(to._h);to._h=setTimeout(function(){to.style.display='none'},9000);
 }
 function rnd(){return Math.random().toString(36).slice(2,10)}
 function startCall(f,video){

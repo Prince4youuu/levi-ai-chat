@@ -1110,7 +1110,13 @@ public final class PhoneOverlay {
                 try { if (r != null) r.release(); } catch (Throwable ignored) {}
             }
         }
-        return "cannot open mic: " + why;
+        String extra = "";
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (Build.VERSION.SDK_INT >= 24) extra += " other apps recording now: " + am.getActiveRecordingConfigurations().size() + ";";
+            extra += " mic muted by system: " + am.isMicrophoneMute() + "; audio mode: " + am.getMode() + "; android " + Build.VERSION.SDK_INT;
+        } catch (Throwable ignored) {}
+        return "cannot open mic: " + why + extra;
     }
 
     private static void stopNativeMic() { micOn = false; }
