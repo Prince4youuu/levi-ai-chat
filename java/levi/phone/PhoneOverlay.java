@@ -234,6 +234,22 @@ public final class PhoneOverlay {
             ctx = (Context) app;
             wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
             dp = ctx.getResources().getDisplayMetrics().density;
+            try {
+                ((android.app.Application) ctx).registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
+                    @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle b) {}
+                    @Override public void onActivityStarted(android.app.Activity a) {}
+                    @Override public void onActivityResumed(android.app.Activity a) {}
+                    @Override public void onActivityPaused(android.app.Activity a) {}
+                    @Override public void onActivityStopped(android.app.Activity a) {}
+                    @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) {}
+                    @Override public void onActivityDestroyed(android.app.Activity a) {
+                        /* the game is being closed: stop everything the phone started so nothing keeps the process alive */
+                        try {
+                            if (a.isFinishing()) { sharing = false; micOn = false; destroy(); }
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            } catch (Throwable ignored) {}
             return ctx != null && wm != null;
         } catch (Throwable t) {
             status = "error: no app context " + t;
@@ -1115,6 +1131,7 @@ public final class PhoneOverlay {
                     try { rec.release(); } catch (Throwable ignored) {}
                     micOn = false;
                 } }, "lv-mic");
+                micTh.setDaemon(true);
                 micTh.start();
                 return "ok";
             } catch (Throwable t) {
@@ -1139,7 +1156,7 @@ public final class PhoneOverlay {
         if (gameActivity() == null) return "Game window not found";
         sharing = true;
         try {
-            if (shThread == null) { shThread = new android.os.HandlerThread("lv-share"); shThread.start(); shH = new android.os.Handler(shThread.getLooper()); }
+            if (shThread == null) { shThread = new android.os.HandlerThread("lv-share"); shThread.setDaemon(true); shThread.start(); shH = new android.os.Handler(shThread.getLooper()); }
             shH.post(shTick);
         } catch (Throwable t) { sharing = false; return "Share error: " + t; }
         return "ok";
