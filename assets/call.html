@@ -59,6 +59,7 @@ button.sm{padding:6px 10px;font-size:12px}
 <div id="main" class="scr">
   <div class="top"><img id="me"><div class="w"><b id="mn"></b><small id="mi"></small></div><button class="gray sm" id="lo">Logout</button></div>
   <div id="tabs"><button data-t="f" class="on">Friends</button><button data-t="r" id="tr">Requests</button><button data-t="a">Add</button></div>
+  <div id="sig" style="font-size:11px;color:#94a3b8;margin:4px 2px"></div>
   <div id="tab"></div>
   <button class="gray sm" id="mt" style="margin-top:8px">Mic test</button><pre id="dbg" style="white-space:pre-wrap;font-size:11px;color:#bae6fd;margin:6px 0 0"></pre>
 </div>
@@ -100,26 +101,35 @@ $('lgo').onclick=function(){
   if(S.id!==id){S={id:id,mc:mc,friends:{},reqs:{},out:[]}}else S.mc=mc;
   save();err('Connecting...');tries=0;startPeer();
 };
+var lastOk=0;
+function sig(m,ok){var e=$('sig');if(e){e.textContent=m;e.style.color=ok?'#86efac':'#fca5a5'}}
+setInterval(function(){
+  if(!S.id)return;
+  if(P&&P.open){lastOk=Date.now();return}
+  if(Date.now()-lastOk>15000&&S.id){lastOk=Date.now();sig('Server: not connected, restarting...');startPeer()}
+},5000);
 function startPeer(){
   try{if(P)P.destroy()}catch(e){}
-  P=new Peer('lv-'+S.id,{config:{iceServers:[
+  var me=P=new Peer('lv-'+S.id,{config:{iceServers:[
     {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'},
     {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},
     {urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},
     {urls:'turn:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}
   ],iceCandidatePoolSize:2}});
-  P.on('open',function(){err('');enterMain();startBeat()});
+  P.on('open',function(){lastOk=Date.now();sig('Server: connected',1);err('');enterMain();startBeat()});
   P.on('connection',wire);
   P.on('call',onCall);
-  P.on('disconnected',function(){try{P.reconnect()}catch(e){}});
+  P.on('disconnected',function(){sig('Server: reconnecting...');try{P.reconnect()}catch(e){}});
+  P.on('close',function(){if(P!==me)return;sig('Server: closed, restarting...');setTimeout(function(){if(S.id&&P===me)startPeer()},2500)});
   P.on('error',function(e){
     if(e.type==='unavailable-id'){
-      if(tries++<4){err('ID busy, retrying... ('+tries+')');setTimeout(startPeer,3500)}
+      sig('Server: your ID is still registered from before, retrying... ('+(++tries)+')');
+      if(tries<40){err('ID busy, retrying... ('+tries+')');setTimeout(startPeer,5000)}
       else err('This Levi ID is already taken (or logged in on another device). Try another ID.');
     }else if(e.type==='peer-unavailable'){
       for(var f in dconn){if(!dconn[f].open){try{dconn[f].close()}catch(x){}delete dconn[f];online[f]=0}}
       render();
-    }else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error'){err('No internet / server problem: '+e.type)}
+    }else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed'){err('No internet / server problem: '+e.type);sig('Server problem: '+e.type+' (retrying)')}
   });
 }
 function enterMain(){
@@ -247,6 +257,7 @@ function render(){
       if(S.out.indexOf(f)<0)S.out.push(f);save();
       withConn(f,function(c){c.send({t:'req',mc:S.mc})});
       toast('Request sent to '+f);tab='r';render();
+      setTimeout(function(){if(S.out.indexOf(f)>=0&&!online[f])toast('Cannot reach '+f+' yet. They must be online with this same updated mod')},9000);
     };
   }
 }
