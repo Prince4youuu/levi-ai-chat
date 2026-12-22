@@ -67,6 +67,8 @@ button.sm{padding:6px 10px;font-size:12px}
   <div class="top"><div class="w"><b>In call</b><small id="cs"></small></div><button class="gray sm" id="cinv">+ Invite</button></div>
   <div id="scr" style="display:none;margin-top:6px"><div class="n" id="scn" style="font-size:11px;color:#bae6fd;margin-bottom:3px"></div><canvas id="scv" width="426" height="240" style="width:100%;border-radius:12px;background:#000;display:block"></canvas></div>
   <div id="grid"></div>
+  <div id="cl" style="max-height:84px;overflow-y:auto;margin-top:8px;font-size:12px;color:#dbeafe;text-align:left"></div>
+  <div style="display:flex;gap:6px;margin-top:6px"><input id="ci" placeholder="Type a message..." maxlength="200" style="flex:1;min-width:0"><button class="gray sm" id="cs2">Send</button></div>
   <div id="ctl"><button class="gray" id="share">Share game</button><button class="gray" id="mute">Mute</button><button class="red" id="leave">Leave</button></div>
   <div id="st"></div>
 </div>
@@ -170,6 +172,7 @@ function onData(c,d){
   else if(d.t==='no'){toast(f+' declined')}
   else if(d.t==='in'){if(sess&&sess.id===d.sid){sess.m[f]=d.mc||f;addTile(f);cstat()}}
   else if(d.t==='bye'){if(sess&&sess.m[f]!==undefined)dropMember(f)}
+  else if(d.t==='c'){if(sess&&sess.m[f]!==undefined&&typeof d.m==='string')chatAdd(sess.m[f]||f,d.m.slice(0,200))}
   else if(d.t==='a'){if(sess&&sess.m[f]!==undefined)playPkt(f,d.d,d.l)}
   else if(d.t==='f'){if(sess&&sess.m[f]!==undefined)gotFrame(f,d.d)}
   else if(d.t==='fs'){if(sess)hideScr()}
@@ -249,8 +252,9 @@ function render(){
 }
 
 /* ---------- calling ---------- */
-var nat=0,selfL=0;
-function stopMic(){try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null;if(nat){try{LeviPhone.micStop()}catch(e){}nat=0}}
+var nat=0,selfL=0,noaud=0;
+function noMic(){if(!stream)stream=new MediaStream();noaud=1;muted=true;$('mute').textContent='Mic off (tap to retry)';toast('No mic - use the chat box below')}
+function stopMic(){try{stream&&stream.getTracks().forEach(function(t){t.stop()})}catch(e){}stream=null;noaud=0;if(nat){try{LeviPhone.micStop()}catch(e){}nat=0}}
 function nativeMic(){
   if(!window.LeviPhone||!LeviPhone.micStart)return Promise.reject({name:'NoNative',message:'update the mod'});
   var r='';try{r=LeviPhone.micStart()}catch(e){r=''+e}
@@ -303,10 +307,10 @@ function micErr(e){
 }
 function rnd(){return Math.random().toString(36).slice(2,10)}
 function startCall(f,video){
-  mic().then(function(){
+  mic().catch(function(e){micErr(e);noMic()}).then(function(){
     if(!sess){sess={id:rnd(),m:{},v:!!video};sess.m[S.id]=S.mc;openCallScreen()}
     inviteTo(f);
-  }).catch(micErr);
+  });
 }
 function inviteTo(f){
   withConn(f,function(c){c.send({t:'inv',sid:sess.id,m:sess.m,mc:S.mc,v:!!sess.v})});
@@ -321,7 +325,7 @@ function declineRing(quiet){var r=ring;ringHide();if(r&&!quiet)withConn(r.f,func
 $('rd').onclick=function(){declineRing(false)};
 $('ra').onclick=function(){
   var r=ring;if(!r)return;ringHide();
-  mic().then(function(){
+  mic().catch(function(e){micErr(e);noMic()}).then(function(){
     sess={id:r.d.sid,m:{},v:!!r.d.v};for(var k in r.d.m)sess.m[k]=r.d.m[k];sess.m[S.id]=S.mc;
     openCallScreen();
     Object.keys(sess.m).forEach(function(id){
@@ -329,7 +333,7 @@ $('ra').onclick=function(){
       withConn(id,function(c){c.send({t:'in',sid:sess.id,mc:S.mc})});
       callPeer(id);
     });
-  }).catch(micErr);
+  });
 };
 function openCallScreen(){
   show('call');
@@ -380,13 +384,13 @@ function attach(id,rs){
   calls[id]=calls[id]||{};calls[id].audio=a;watch(id,rs);cstat();
 }
 function callPeer(id){
-  if(nat)return;
+  if(nat||noaud)return;
   var c=P.call('lv-'+id,stream);calls[id]={call:c};
   c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
 }
 function onCall(c){
   if(!sess||!stream){try{c.close()}catch(e){}return}
-  var id=fidOf(c);if(nat)c.answer();else c.answer(stream);calls[id]={call:c};
+  var id=fidOf(c);if(nat||noaud)c.answer();else c.answer(stream);calls[id]={call:c};
   c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
 }
 function dropMember(id){
@@ -395,7 +399,7 @@ function dropMember(id){
   if(sess){delete sess.m[id];cstat()}
 }
 function leave(){
-  stopShare();hideScr();
+  stopShare();hideScr();$('cl').innerHTML='';
   if(sess){Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){c.send({t:'bye'})})})}
   cancelAnimationFrame(raf);
   Object.keys(calls).forEach(function(id){try{calls[id].call&&calls[id].call.close()}catch(e){}try{calls[id].audio&&(calls[id].audio.srcObject=null)}catch(e){}});
@@ -414,8 +418,21 @@ $('mt').onclick=function(){
      Object.keys(S.friends).forEach(function(f){var c=dconn[f];var ice='';try{ice=c&&c.peerConnection?c.peerConnection.iceConnectionState:''}catch(e){}out.push('friend '+f+': '+(c?(c.open?'open':'connecting')+' ice='+ice:'no link')+(online[f]?' ONLINE':' offline'))});
      d.textContent=out.join('\n')});
 };
+function chatAdd(name,txt){
+  var l=$('cl'),d=document.createElement('div');d.textContent=name+': '+txt;l.appendChild(d);
+  while(l.children.length>40)l.removeChild(l.firstChild);l.scrollTop=l.scrollHeight;
+}
+function chatSend(){
+  var i=$('ci'),t=i.value.trim();if(!t||!sess)return;i.value='';
+  chatAdd('You',t);
+  Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){try{c.send({t:'c',m:t})}catch(e){}})});
+}
+$('cs2').onclick=chatSend;
+$('ci').onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();chatSend()}};
 $('leave').onclick=leave;
-$('mute').onclick=function(){muted=!muted;stream&&stream.getAudioTracks().forEach(function(t){t.enabled=!muted});$('mute').textContent=muted?'Unmute':'Mute';if(tiles[S.id])tiles[S.id].el.classList.toggle('muted',muted)};
+$('mute').onclick=function(){
+  if(noaud){stream=null;noaud=0;mic().then(function(){toast('Mic on');if(!nat&&sess)Object.keys(sess.m).forEach(function(id){if(id!==S.id)callPeer(id)})}).catch(function(e){micErr(e);noMic()});return}
+  muted=!muted;stream&&stream.getAudioTracks().forEach(function(t){t.enabled=!muted});$('mute').textContent=muted?'Unmute':'Mute';if(tiles[S.id])tiles[S.id].el.classList.toggle('muted',muted)};
 $('cinv').onclick=function(){
   var l=$('il');l.innerHTML='';var any=0;
   Object.keys(S.friends).forEach(function(f){
