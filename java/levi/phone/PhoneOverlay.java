@@ -1156,6 +1156,80 @@ public final class PhoneOverlay {
         }
     };
 
+    /* ---------- native microphone (used when the WebView cannot open the mic) ---------- */
+    private static volatile boolean micOn;
+    private static android.media.AudioRecord micRec;
+    private static Thread micTh;
+
+    private static byte mulaw(short pcm) {
+        int s = pcm; int sign = (s >> 8) & 0x80; if (sign != 0) s = -s;
+        if (s > 32635) s = 32635; s += 0x84;
+        int exp = 7; for (int m = 0x4000; (s & m) == 0 && exp > 0; m >>= 1) exp--;
+        int man = (s >> (exp + 3)) & 0x0F;
+        return (byte) ~(sign | (exp << 4) | man);
+    }
+
+    private static String startNativeMic() {
+        if (Build.VERSION.SDK_INT < 23) return "needs Android 6+";
+        if (micOn) return "ok";
+        if (ctx.checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) return "game app has no mic permission";
+        int min = android.media.AudioRecord.getMinBufferSize(16000, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT);
+        int[] srcs = { android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION, android.media.MediaRecorder.AudioSource.MIC,
+                       android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, android.media.MediaRecorder.AudioSource.DEFAULT };
+        StringBuilder why = new StringBuilder();
+        for (int src : srcs) {
+            android.media.AudioRecord r = null;
+            try {
+                r = new android.media.AudioRecord(src, 16000, android.media.AudioFormat.CHANNEL_IN_MONO,
+                        android.media.AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 3840) * 2);
+                if (r.getState() != android.media.AudioRecord.STATE_INITIALIZED) { why.append("src" + src + " not initialized; "); r.release(); continue; }
+                r.startRecording();
+                if (r.getRecordingState() != android.media.AudioRecord.RECORDSTATE_RECORDING) { why.append("src" + src + " would not start; "); r.release(); continue; }
+                try { if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) android.media.audiofx.AcousticEchoCanceler.create(r.getAudioSessionId()).setEnabled(true); } catch (Throwable ignored) {}
+                try { if (android.media.audiofx.NoiseSuppressor.isAvailable()) android.media.audiofx.NoiseSuppressor.create(r.getAudioSessionId()).setEnabled(true); } catch (Throwable ignored) {}
+                micRec = r; micOn = true;
+                final android.media.AudioRecord rec = r;
+                micTh = new Thread(new Runnable() { @Override public void run() {
+                    short[] buf = new short[960];
+                    byte[] enc = new byte[960];
+                    while (micOn) {
+                        int n = rec.read(buf, 0, buf.length);
+                        if (n <= 0) { if (n < 0) break; continue; }
+                        double sum = 0;
+                        for (int i = 0; i < n; i++) { sum += (double) buf[i] * buf[i]; enc[i] = mulaw(buf[i]); }
+                        final double lvl = Math.sqrt(sum / n) / 32768.0;
+                        final String b64 = android.util.Base64.encodeToString(enc, 0, n, android.util.Base64.NO_WRAP);
+                        final String lv = String.format(java.util.Locale.US, "%.4f", lvl);
+                        ui(new Runnable() { @Override public void run() {
+                            try {
+                                if (web == null || web.getUrl() == null || !(webMediaOn || web.getUrl().startsWith("https://levi-call.app"))) { micOn = false; return; }
+                                web.evaluateJavascript("window.__am&&window.__am('" + b64 + "'," + lv + ")", null);
+                            } catch (Throwable ignored) {}
+                        } });
+                    }
+                    try { rec.stop(); } catch (Throwable ignored) {}
+                    try { rec.release(); } catch (Throwable ignored) {}
+                    micOn = false;
+                } }, "lv-mic");
+                micTh.setDaemon(true);
+                micTh.start();
+                return "ok";
+            } catch (Throwable t) {
+                why.append("src" + src + ": " + t + "; ");
+                try { if (r != null) r.release(); } catch (Throwable ignored) {}
+            }
+        }
+        String extra = "";
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (Build.VERSION.SDK_INT >= 24) extra += " other apps recording now: " + am.getActiveRecordingConfigurations().size() + ";";
+            extra += " mic muted by system: " + am.isMicrophoneMute() + "; audio mode: " + am.getMode() + "; android " + Build.VERSION.SDK_INT;
+        } catch (Throwable ignored) {}
+        return "cannot open mic: " + why + extra;
+    }
+
+    private static void stopNativeMic() { micOn = false; }
+
     private static String startShare() {
         if (Build.VERSION.SDK_INT < 24) return "Needs Android 7 or newer";
         if (sharing) return "ok";
