@@ -704,7 +704,12 @@ public final class PhoneOverlay {
         savePrefs();
         buildHome();
         toast(new String[]{"Small phone", "Medium phone", "Large phone", "PC window"}[sizeIdx]);
-        if (web != null && webShown) { applyUa(sizeIdx == 3); web.reload(); }
+        if (web != null && webShown) {
+            String cu = null;
+            try { cu = web.getUrl(); } catch (Throwable ignored) {}
+            boolean local = cu != null && cu.startsWith("https://levi-");
+            if (!local) { applyUa(sizeIdx == 3); web.reload(); }   // never reload Levi Call / music / store: it would drop the call
+        }
     }
 
     // ------------------------------------------------------------ keyboard / focus
@@ -752,6 +757,10 @@ public final class PhoneOverlay {
         @JavascriptInterface public void shareStop() { stopShare(); }
         @JavascriptInterface public String micStart() { if (!callPage()) return "not allowed"; return startNativeMic(); }
         @JavascriptInterface public void micStop() { stopNativeMic(); }
+        @JavascriptInterface public void notifyUser(final String title, final String text, final boolean ring) {
+            if (!callPage()) return;
+            ui(new Runnable() { @Override public void run() { postNote(title, text, ring); } });
+        }
         @JavascriptInterface public void webMedia(final String kind, final String id) {
             if (kind == null || id == null || !id.matches("r[0-9]{1,6}") || !(kind.equals("mic") || kind.equals("screen"))) return;
             new Thread(new Runnable() { @Override public void run() { handleWebMedia(kind, id); } }).start();
@@ -1090,7 +1099,7 @@ public final class PhoneOverlay {
                 int vw = sv != null ? sv.getWidth() : a.getWindow().getDecorView().getWidth();
                 int vh = sv != null ? sv.getHeight() : a.getWindow().getDecorView().getHeight();
                 if (vw <= 0 || vh <= 0) { shH.postDelayed(this, 700); return; }
-                int w = 426, h = Math.max(2, w * vh / vw);
+                int w = 640, h = Math.max(2, w * vh / vw);
                 if (shBmp == null || shBmp.getWidth() != w || shBmp.getHeight() != h)
                     shBmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
                 android.view.PixelCopy.OnPixelCopyFinishedListener l = new android.view.PixelCopy.OnPixelCopyFinishedListener() {
@@ -1098,7 +1107,7 @@ public final class PhoneOverlay {
                         try {
                             if (res == android.view.PixelCopy.SUCCESS && sharing) {
                                 java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                                shBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 50, bo);
+                                shBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, bo);
                                 final String b64 = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
                                 ui(new Runnable() { @Override public void run() {
                                     try {
@@ -1108,7 +1117,7 @@ public final class PhoneOverlay {
                                 } });
                             }
                         } catch (Throwable ignored) {}
-                        if (sharing) shH.postDelayed(shTick, res == android.view.PixelCopy.SUCCESS ? 90 : 600);
+                        if (sharing) shH.postDelayed(shTick, res == android.view.PixelCopy.SUCCESS ? 45 : 600);
                     }
                 };
                 if (sv != null) android.view.PixelCopy.request(sv, shBmp, l, shH);
@@ -1205,6 +1214,48 @@ public final class PhoneOverlay {
     }
 
     private static void stopShare() { sharing = false; }
+
+    /* ---------- Android notifications (friend requests, calls, messages) ---------- */
+    private static int noteId = 100;
+    private static void postNote(String title, String text, boolean ring) {
+        try {
+            boolean seen = built && rootAttached && !rootHidden && !minimized && webShown && web != null && web.getUrl() != null && web.getUrl().startsWith("https://levi-call.app");
+            if (ring && (rootHidden || minimized || !rootAttached)) { try { doShow(appsPath); } catch (Throwable ignored) {} }
+            if (seen) return;
+            if (title == null) title = "Levi Call";
+            if (text == null) text = "";
+            if (title.length() > 80) title = title.substring(0, 80);
+            if (text.length() > 160) text = text.substring(0, 160);
+            if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                askPerm("android.permission.POST_NOTIFICATIONS", 7732);
+                toast(title + (text.isEmpty() ? "" : ": " + text));
+                return;
+            }
+            android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            android.app.Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel("levi_call", "Levi Call", android.app.NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+                b = new android.app.Notification.Builder(ctx, "levi_call");
+            } else b = new android.app.Notification.Builder(ctx);
+            int ic = ctx.getApplicationInfo().icon;
+            b.setSmallIcon(ic != 0 ? ic : android.R.drawable.stat_notify_chat).setContentTitle(title).setContentText(text).setAutoCancel(true);
+            try {
+                Intent li = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+                if (li != null) b.setContentIntent(android.app.PendingIntent.getActivity(ctx, 0, li, android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0)));
+            } catch (Throwable ignored) {}
+            nm.notify(noteId++ % 40 + 100, b.build());
+        } catch (Throwable t) { toast(String.valueOf(title)); }
+    }
+
+    private static void askPerm(final String perm, final int code) {
+        try {
+            if (Build.VERSION.SDK_INT < 23) return;
+            final android.app.Activity act = gameActivity();
+            if (act == null) return;
+            act.runOnUiThread(new Runnable() { @Override public void run() { try { act.requestPermissions(new String[]{perm}, code); } catch (Throwable ignored) {} } });
+        } catch (Throwable ignored) {}
+    }
 
     private static void openCall() {
         try {

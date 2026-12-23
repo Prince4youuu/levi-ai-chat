@@ -74,9 +74,8 @@ button.sm{padding:6px 10px;font-size:12px}
   <div class="lg">
     <div class="av"><div class="glow"></div><img id="lpv" alt=""></div>
     <h1>Levi Call</h1>
-    <p class="sub">Create your Levi ID once. Friends add you by this ID and talk, chat and video call in-game as your Minecraft character. No camera, no face.</p>
-    <div class="fld"><i>@</i><input id="lid" maxlength="16" autocomplete="off" autocapitalize="none" placeholder="Levi ID (3-16 letters, numbers, _)"></div>
-    <div class="fld"><i>&#9935;</i><input id="lmc" maxlength="16" autocomplete="off" placeholder="Minecraft name (for your skin)"></div>
+    <p class="sub">Pick one name. It is your Levi ID, your skin and your room name. Friends add you by it and talk, chat and video call as your Minecraft character. No camera, no face.</p>
+    <div class="fld"><i>@</i><input id="lid" maxlength="16" autocomplete="off" autocapitalize="none" placeholder="Your name (same as in game)"></div>
     <button class="big" id="lgo">Enter Levi Call</button>
     <div id="err"></div>
     <div class="chips"><span>Friends</span><span>Voice</span><span>3D video</span><span>Game screen</span><span>Chat</span></div>
@@ -93,7 +92,7 @@ button.sm{padding:6px 10px;font-size:12px}
 
 <div id="call" class="scr">
   <div class="top"><div class="w"><b>In call</b><small id="cs"></small></div><button class="gray sm" id="cinv">+ Invite</button></div>
-  <div id="scr" style="display:none;margin-top:6px"><div class="n" id="scn" style="font-size:11px;color:#bae6fd;margin-bottom:3px"></div><canvas id="scv" width="426" height="240" style="width:100%;border-radius:12px;background:#000;display:block"></canvas></div>
+  <div id="scr" style="display:none;margin-top:6px"><div class="n" id="scn" style="font-size:11px;color:#bae6fd;margin-bottom:3px"></div><div id="scbox"></div></div>
   <div id="grid"></div>
   <div id="cl" style="max-height:84px;overflow-y:auto;margin-top:8px;font-size:12px;color:#dbeafe;text-align:left"></div>
   <div style="display:flex;gap:6px;margin-top:6px"><input id="ci" placeholder="Type a message..." maxlength="200" style="flex:1;min-width:0"><button class="gray sm" id="cs2">Send</button></div>
@@ -114,7 +113,7 @@ function save(){try{localStorage.setItem('lv2',JSON.stringify(S))}catch(e){}}
 function skinH(n){return 'https://mc-heads.net/avatar/'+encodeURIComponent(n||'MHF_Steve')+'/64'}
 function skinB(n){return 'https://mc-heads.net/body/'+encodeURIComponent(n||'MHF_Steve')+'/128'}
 function fb(im,u){im.onerror=function(){im.onerror=null;im.src=u('MHF_Steve')}}
-function lprev(){var n=(($('lmc').value||$('lid').value||'').replace(/[^A-Za-z0-9_]/g,''))||'MHF_Steve';var im=$('lpv');if(im._n!==n){im._n=n;im.src=skinB(n);fb(im,skinB)}}
+function lprev(){var n=(($('lid').value||'').replace(/[^A-Za-z0-9_]/g,''))||'MHF_Steve';var im=$('lpv');if(im._n!==n){im._n=n;im.src=skinB(n);fb(im,skinB)}}
 function show(s){['login','main','call'].forEach(function(x){$(x).style.display=x===s?'block':'none'})}
 function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(function(){t.style.display='none'},2600)}
 function err(m){$('err').textContent=m||''}
@@ -122,11 +121,11 @@ function clean(s){return (s||'').trim().toLowerCase().replace(/[^a-z0-9_]/g,'')}
 function nowrap(){return 0}
 
 /* ---------- login / peer ---------- */
-if(S.id){$('lid').value=S.id;$('lmc').value=S.mc}
-$('lid').oninput=lprev;$('lmc').oninput=lprev;lprev();
+if(S.id){$('lid').value=S.mc||S.id}
+$('lid').oninput=lprev;lprev();
 $('lgo').onclick=function(){
-  var id=clean($('lid').value),mc=($('lmc').value||'').replace(/[^A-Za-z0-9_]/g,'')||id;
-  if(id.length<3){err('Levi ID must be 3-16 letters/numbers');return}
+  var raw=($('lid').value||'').replace(/[^A-Za-z0-9_]/g,''),id=clean(raw),mc=raw||id;
+  if(id.length<3){err('Name must be 3-16 letters, numbers or _');return}
   if(S.id!==id){S={id:id,mc:mc,friends:{},reqs:{},out:[]}}else S.mc=mc;
   save();err('Connecting...');tries=0;startPeer();
 };
@@ -193,15 +192,17 @@ function startBeat(){
   };
   run();hb=setInterval(run,9000);
 }
+function note(t,m,ring){try{if(window.LeviPhone&&LeviPhone.notifyUser)LeviPhone.notifyUser(t,m,!!ring)}catch(e){}}
+var upAt=Date.now();
 function onData(c,d){
   if(!d)return;var f=fidOf(c);
-  if(d.t==='hi'){online[f]=1;if(S.friends[f]&&d.mc&&S.friends[f]!==d.mc){S.friends[f]=d.mc;save()}if(!c._hs){c._hs=1;hello(c)}render()}
+  if(d.t==='hi'){if(!online[f]&&S.friends[f]&&Date.now()-upAt>25000)note('Levi Call',(S.friends[f]||f)+' is online');online[f]=1;if(S.friends[f]&&d.mc&&S.friends[f]!==d.mc){S.friends[f]=d.mc;save()}if(!c._hs){c._hs=1;hello(c)}render()}
   else if(d.t==='req'){
     if(S.friends[f]){c.send({t:'acc',mc:S.mc})}
     else if(S.out.indexOf(f)>=0){addFriend(f,d.mc);c.send({t:'acc',mc:S.mc})}
-    else{S.reqs[f]=d.mc||f;save();render();toast('Friend request from '+f)}
+    else{S.reqs[f]=d.mc||f;save();render();toast('Friend request from '+f);note('Friend request',(d.mc||f)+' wants to be your friend')}
   }
-  else if(d.t==='acc'){addFriend(f,d.mc);toast(f+' accepted your request')}
+  else if(d.t==='acc'){addFriend(f,d.mc);toast(f+' accepted your request');note('Levi Call',(d.mc||f)+' accepted your friend request')}
   else if(d.t==='inv'){
     if(sess){if(sess.id!==d.sid)try{c.send({t:'busy'})}catch(e){}return}
     if(!S.friends[f]){try{c.send({t:'busy'})}catch(e){}return}
@@ -209,38 +210,43 @@ function onData(c,d){
   }
   else if(d.t==='busy'){toast(f+' is busy / not available')}
   else if(d.t==='no'){toast(f+' declined')}
-  else if(d.t==='in'){if(sess&&sess.id===d.sid){sess.m[f]=d.mc||f;addTile(f);cstat()}}
+  else if(d.t==='in'){if(sess&&sess.id===d.sid){sess.m[f]=d.mc||f;addTile(f);cstat();if(sharing)callScreen(f)}}
   else if(d.t==='bye'){if(sess&&sess.m[f]!==undefined)dropMember(f)}
-  else if(d.t==='c'){if(sess&&sess.m[f]!==undefined&&typeof d.m==='string')chatAdd(sess.m[f]||f,d.m.slice(0,200))}
+  else if(d.t==='c'){if(sess&&sess.m[f]!==undefined&&typeof d.m==='string'){chatAdd(sess.m[f]||f,d.m.slice(0,200));note(sess.m[f]||f,d.m.slice(0,80))}}
   else if(d.t==='a'){if(sess&&sess.m[f]!==undefined)playPkt(f,d.d,d.l)}
-  else if(d.t==='f'){if(sess&&sess.m[f]!==undefined)gotFrame(f,d.d)}
-  else if(d.t==='fs'){if(sess)hideScr()}
 }
-/* ---------- live game screen share ---------- */
-var sharing=0,scT=0,scImg=new Image();
-scImg.onload=function(){var cv=$('scv');if(cv.width!==scImg.width||cv.height!==scImg.height){cv.width=scImg.width;cv.height=scImg.height}cv.getContext('2d').drawImage(scImg,0,0)};
-function hideScr(){$('scr').style.display='none';clearTimeout(scT)}
-function gotFrame(f,b){
-  if(typeof b!=='string'||b.length>200000)return;
-  $('scr').style.display='block';$('scn').textContent=((sess&&sess.m[f])||f)+"'s game screen";
-  scImg.src='data:image/jpeg;base64,'+b;
-  clearTimeout(scT);scT=setTimeout(hideScr,4000);
+/* ---------- live game screen share (real video track, smooth + adaptive) ---------- */
+var sharing=0,scT=0,scImg=new Image(),scCv=null,scCx=null,scStream=null,scCalls={},scVid=null;
+scImg.onload=function(){if(!scCv)return;if(scCv.width!==scImg.width||scCv.height!==scImg.height){scCv.width=scImg.width;scCv.height=scImg.height}scCx.drawImage(scImg,0,0)};
+function hideScr(){$('scr').style.display='none';clearTimeout(scT);if(scVid){try{scVid.srcObject=null}catch(e){}}}
+function showScr(id,rs){
+  $('scr').style.display='block';$('scn').textContent=((sess&&sess.m[id])||id)+"'s game screen";
+  var box=$('scbox');
+  if(!scVid){scVid=document.createElement('video');scVid.autoplay=true;scVid.muted=true;scVid.setAttribute('playsinline','');scVid.style.cssText='width:100%;border-radius:12px;background:#000;display:block';box.appendChild(scVid)}
+  scVid.srcObject=rs;try{scVid.play()}catch(e){}
 }
-window.__gf=function(b){
-  if(!sharing||!sess)return;
-  Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){try{c.send({t:'f',d:b})}catch(e){}})});
-};
+window.__gf=function(b){if(sharing)scImg.src='data:image/jpeg;base64,'+b};
+function callScreen(id){
+  if(!sharing||!scStream||!P||scCalls[id])return;
+  try{var c=P.call('lv-'+id,scStream,{metadata:{k:'scr'}});scCalls[id]=c;c.on('close',function(){delete scCalls[id]});c.on('error',function(){delete scCalls[id]})}catch(e){}
+}
+function startShareVideo(){
+  scCv=document.createElement('canvas');scCv.width=640;scCv.height=360;scCx=scCv.getContext('2d');scCx.fillStyle='#000';scCx.fillRect(0,0,640,360);
+  scStream=scCv.captureStream(20);
+  if(sess)Object.keys(sess.m).forEach(function(id){if(id!==S.id)callScreen(id)});
+}
 function stopShare(){
   if(!sharing)return;sharing=0;try{LeviPhone.shareStop()}catch(e){}
   $('share').textContent='Share game';
-  if(sess)Object.keys(sess.m).forEach(function(id){if(id!==S.id)withConn(id,function(c){try{c.send({t:'fs'})}catch(e){}})});
+  Object.keys(scCalls).forEach(function(id){try{scCalls[id].close()}catch(e){}});scCalls={};
+  try{scStream&&scStream.getTracks().forEach(function(t){t.stop()})}catch(e){}scStream=null;scCv=null;scCx=null;
 }
 $('share').onclick=function(){
   if(sharing){stopShare();return}
   if(!window.LeviPhone||!LeviPhone.shareStart){toast('Not supported in this version');return}
   var r='';try{r=LeviPhone.shareStart()}catch(e){r=''+e}
   if(r!=='ok'){toast('Share failed: '+r);return}
-  sharing=1;$('share').textContent='Stop sharing';toast('Your game screen is now visible to people in this call');
+  sharing=1;startShareVideo();$('share').textContent='Stop sharing';toast('Your game screen is now visible to people in this call');
 };
 function addFriend(f,mc){S.friends[f]=mc||f;S.out=S.out.filter(function(x){return x!==f});delete S.reqs[f];save();render()}
 
@@ -263,11 +269,16 @@ function render(){
   var t=$('tab');t.innerHTML='';
   if(tab==='f'){
     var ids=Object.keys(S.friends).sort(function(a,b){return (online[b]?1:0)-(online[a]?1:0)||a.localeCompare(b)});
-    if(!ids.length){t.innerHTML='<div class="empty">No friends yet.<br>Open the Add tab and type a friend\'s Levi ID.</div>';return}
+    if(!ids.length&&!S.out.length){t.innerHTML='<div class="empty">No friends yet.<br>Open the Add tab and type a friend\'s name.</div>';return}
     ids.forEach(function(f){
       var on=online[f];
       t.appendChild(row(f,S.friends[f],on?[btn('Call','grn',function(){startCall(f,false)}),btn('Video','grn',function(){startCall(f,true)}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})]:[btn('Offline','gray',function(){toast(f+' is offline - they must open Levi Call')}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})],
-        '<span class="dot '+(on?'on':'')+'"></span>'+f+(on?'':' - offline')));
+        '<span class="dot '+(on?'on':'')+'"></span>'+f+(on?' - online':' - offline')));
+    });
+    S.out.forEach(function(f){
+      var on=online[f];
+      t.appendChild(row(f,f,[btn('Cancel','gray',function(){S.out=S.out.filter(function(x){return x!==f});save();render()})],
+        '<span class="dot '+(on?'on':'')+'"></span>'+(on?'online':'offline')+' - request pending'));
     });
   }else if(tab==='r'){
     var rs=Object.keys(S.reqs);
@@ -277,7 +288,7 @@ function render(){
     });
     S.out.forEach(function(f){t.appendChild(row(f,f,[btn('Cancel','gray',function(){S.out=S.out.filter(function(x){return x!==f});save();render()})],'sent - waiting (they must be online)'))});
   }else{
-    t.innerHTML='<label>Friend\'s Levi ID</label><input id="fi" maxlength="16" autocomplete="off" autocapitalize="none" placeholder="their id"><button class="big" id="fa">Send friend request</button><div class="empty">Your Levi ID: <b>'+S.id+'</b><br>Share it with friends so they can add you.<br>Requests arrive when the other person has Levi Call open.</div>';
+    t.innerHTML='<label>Friend\'s name</label><input id="fi" maxlength="16" autocomplete="off" autocapitalize="none" placeholder="their id"><button class="big" id="fa">Send friend request</button><div class="empty">Your name: <b>'+S.mc+'</b><br>Share it with friends so they can add you.<br>Requests arrive when the other person has Levi Call open.</div>';
     $('fa').onclick=function(){
       var f=clean($('fi').value);
       if(f.length<3){toast('Type a valid ID');return}
@@ -348,15 +359,16 @@ function micErr(e){
 function rnd(){return Math.random().toString(36).slice(2,10)}
 function startCall(f,video){
   mic().catch(function(e){micErr(e);noMic()}).then(function(){
-    if(!sess){sess={id:rnd(),m:{},v:!!video};sess.m[S.id]=S.mc;openCallScreen()}
+    if(!sess){sess={id:rnd(),m:{},v:!!video,host:S.mc};sess.m[S.id]=S.mc;openCallScreen()}
     inviteTo(f);
   });
 }
 function inviteTo(f){
-  withConn(f,function(c){c.send({t:'inv',sid:sess.id,m:sess.m,mc:S.mc,v:!!sess.v})});
+  withConn(f,function(c){c.send({t:'inv',sid:sess.id,m:sess.m,mc:S.mc,v:!!sess.v,host:sess.host||S.mc})});
   toast('Calling '+f+'...');
 }
 function ringShow(f,d){
+  note((S.friends[f]||f)+(d.v?' is video calling you':' is calling you'),'Tap to open Levi Call',true);
   ring={f:f,d:d};$('rt').textContent=(S.friends[f]||f)+(d.v?' is video calling you':' is calling you');$('ring').style.display='block';
   clearTimeout(ringT);ringT=setTimeout(function(){declineRing(true)},30000);
 }
@@ -366,7 +378,7 @@ $('rd').onclick=function(){declineRing(false)};
 $('ra').onclick=function(){
   var r=ring;if(!r)return;ringHide();
   mic().catch(function(e){micErr(e);noMic()}).then(function(){
-    sess={id:r.d.sid,m:{},v:!!r.d.v};for(var k in r.d.m)sess.m[k]=r.d.m[k];sess.m[S.id]=S.mc;
+    sess={id:r.d.sid,m:{},v:!!r.d.v,host:r.d.host||r.d.mc};for(var k in r.d.m)sess.m[k]=r.d.m[k];sess.m[S.id]=S.mc;
     openCallScreen();
     Object.keys(sess.m).forEach(function(id){
       if(id===S.id)return;
@@ -382,7 +394,7 @@ function openCallScreen(){
   Object.keys(sess.m).forEach(function(id){addTile(id)});
   watch(S.id,stream);cancelAnimationFrame(raf);loop();cstat();
 }
-function cstat(){var n=Object.keys(sess.m).length;$('cs').textContent=n+' in call';$('st').textContent=n<2?'Waiting for friend to join...':''}
+function cstat(){var n=Object.keys(sess.m).length;$('cs').textContent=(sess.host?sess.host+"'s room - ":'')+n+' in call';$('st').textContent=n<2?'Waiting for friend to join...':''}
 function make3D(id,name){
   var t=tiles[id];if(!t||!window.skinview3d||t.viewer)return;
   try{
@@ -429,6 +441,12 @@ function callPeer(id){
   c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
 }
 function onCall(c){
+  if(c.metadata&&c.metadata.k==='scr'){
+    if(!sess){try{c.close()}catch(e){}return}
+    var sid=fidOf(c);c.answer();
+    c.on('stream',function(rs){showScr(sid,rs)});c.on('close',hideScr);c.on('error',function(){});
+    return;
+  }
   if(!sess||!stream){try{c.close()}catch(e){}return}
   var id=fidOf(c);if(nat||noaud)c.answer();else c.answer(stream);calls[id]={call:c};
   c.on('stream',function(rs){attach(id,rs)});c.on('close',function(){dropMember(id)});c.on('error',function(){});
