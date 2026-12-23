@@ -86,7 +86,7 @@ struct Settings {
   bool showHud = false; // old chat-log panel (the speech bubble replaces it)
   bool speak = false; // read replies out loud (phone's built-in voice)
   bool companion = true; // show the ghost friend
-  int voicePitch = 100;  // percent
+  int voicePitch = 125;  // percent (higher = cuter, softer voice)
   int voiceRate = 100;   // percent
   int ver = 0;           // settings version (2 = waifu stickers are the default look)
   int character = 4;     // 0 = ghost Boo, 1 = girl Mimi, 2 = my own picture
