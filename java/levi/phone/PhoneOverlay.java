@@ -363,6 +363,11 @@ public final class PhoneOverlay {
         lp.alpha = 1f;
         lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         root.setVisibility(View.VISIBLE);
+        try {
+            root.setPivotX(root.getWidth() * 0.5f); root.setPivotY(root.getHeight());
+            root.setAlpha(0f); root.setScaleX(0.92f); root.setScaleY(0.92f);
+            root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
+        } catch (Throwable ignored) {}
         if (rootAttached) { try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {} }
         if (wall != null) wall.invalidate();
     }
@@ -976,6 +981,17 @@ public final class PhoneOverlay {
                     return true;
                 }
             });
+            tile.setOnTouchListener(new View.OnTouchListener() {
+                @Override public boolean onTouch(View v, MotionEvent e) {
+                    int ac = e.getActionMasked();
+                    if (ac == MotionEvent.ACTION_DOWN) v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(90).start();
+                    else if (ac == MotionEvent.ACTION_UP || ac == MotionEvent.ACTION_CANCEL) v.animate().scaleX(1f).scaleY(1f).setDuration(140).setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start();
+                    return false;
+                }
+            });
+            tile.setAlpha(0f);
+            tile.setTranslationY(px(16));
+            tile.animate().alpha(1f).translationY(0f).setStartDelay(50L * i).setDuration(280).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
             row.addView(tile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         if (row != null) {
@@ -1200,7 +1216,7 @@ public final class PhoneOverlay {
             askMic();
             titleTv.setText("Levi Call");
             urlBox.setText("");
-            web.loadDataWithBaseURL("https://levi-call.app/", readAll(f), "text/html", "UTF-8", null);
+            web.loadDataWithBaseURL("https://levi-call.app/", readAll(f), "text/html", "UTF-8", "https://levi-call.app/");
         } catch (Throwable t) { toast("Call error: " + t); }
     }
 
@@ -1228,7 +1244,7 @@ public final class PhoneOverlay {
             if (zoomBox != null) zoomBox.setVisibility(View.GONE);
             titleTv.setText("App Store");
             urlBox.setText("");
-            web.loadDataWithBaseURL("https://levi-store.app/", readAll(f), "text/html", "UTF-8", null);
+            web.loadDataWithBaseURL("https://levi-store.app/", readAll(f), "text/html", "UTF-8", "https://levi-store.app/");
         } catch (Throwable t) { toast("Store error: " + t); }
     }
 
@@ -1319,7 +1335,7 @@ public final class PhoneOverlay {
             if (zoomBox != null) zoomBox.setVisibility(View.GONE);
             titleTv.setText("AI Imagine");
             urlBox.setText("");
-            web.loadDataWithBaseURL("https://levi-imagine.app/", readAll(f), "text/html", "UTF-8", null);
+            web.loadDataWithBaseURL("https://levi-imagine.app/", readAll(f), "text/html", "UTF-8", "https://levi-imagine.app/");
         } catch (Throwable t) { toast("Imagine error: " + t); }
     }
 
@@ -1332,7 +1348,7 @@ public final class PhoneOverlay {
             if (zoomBox != null) zoomBox.setVisibility(View.GONE);
             titleTv.setText("SpotyMusic");
             urlBox.setText("");
-            web.loadDataWithBaseURL("https://levi-music.app/", readAll(f), "text/html", "UTF-8", null);
+            web.loadDataWithBaseURL("https://levi-music.app/", readAll(f), "text/html", "UTF-8", "https://levi-music.app/");
         } catch (Throwable t) { toast("Music error: " + t); }
     }
 
@@ -1515,6 +1531,15 @@ public final class PhoneOverlay {
         if (web != null) web.setVisibility(on ? View.VISIBLE : View.GONE);
         if (zoomBox != null) zoomBox.setVisibility(on ? View.VISIBLE : View.GONE);
         homeFrame.setVisibility(on ? View.GONE : View.VISIBLE);
+        try {
+            View v = on ? (View) web : (View) homeFrame;
+            if (v != null) {
+                v.setAlpha(0f);
+                v.setScaleX(on ? 0.93f : 1.05f);
+                v.setScaleY(on ? 0.93f : 1.05f);
+                v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(230).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static String normalize(String s) {
