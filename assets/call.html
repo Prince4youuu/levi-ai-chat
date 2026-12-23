@@ -217,7 +217,9 @@ function onData(c,d){
 }
 /* ---------- live game screen share (real video track, smooth + adaptive) ---------- */
 var sharing=0,scT=0,scImg=new Image(),scCv=null,scCx=null,scStream=null,scCalls={},scVid=null;
-scImg.onload=function(){if(!scCv)return;if(scCv.width!==scImg.width||scCv.height!==scImg.height){scCv.width=scImg.width;scCv.height=scImg.height}scCx.drawImage(scImg,0,0)};
+var scBusy=0;
+scImg.onload=function(){scBusy=0;if(!scCv)return;if(scCv.width!==scImg.width||scCv.height!==scImg.height){scCv.width=scImg.width;scCv.height=scImg.height}scCx.drawImage(scImg,0,0)};
+scImg.onerror=function(){scBusy=0};
 function hideScr(){$('scr').style.display='none';clearTimeout(scT);if(scVid){try{scVid.srcObject=null}catch(e){}}}
 function showScr(id,rs){
   $('scr').style.display='block';$('scn').textContent=((sess&&sess.m[id])||id)+"'s game screen";
@@ -225,14 +227,15 @@ function showScr(id,rs){
   if(!scVid){scVid=document.createElement('video');scVid.autoplay=true;scVid.muted=true;scVid.setAttribute('playsinline','');scVid.style.cssText='width:100%;border-radius:12px;background:#000;display:block';box.appendChild(scVid)}
   scVid.srcObject=rs;try{scVid.play()}catch(e){}
 }
-window.__gf=function(b){if(sharing)scImg.src='data:image/jpeg;base64,'+b};
+window.__gf=function(b){if(!sharing||scBusy)return;scBusy=1;scImg.src='data:image/jpeg;base64,'+b};
 function callScreen(id){
   if(!sharing||!scStream||!P||scCalls[id])return;
-  try{var c=P.call('lv-'+id,scStream,{metadata:{k:'scr'}});scCalls[id]=c;c.on('close',function(){delete scCalls[id]});c.on('error',function(){delete scCalls[id]})}catch(e){}
+  try{var c=P.call('lv-'+id,scStream,{metadata:{k:'scr'},sdpTransform:function(sdp){return sdp.replace(/(m=video[^\r\n]*\r\n)(c=[^\r\n]*\r\n)?/,function(m0,a,b){return a+(b||'')+'b=AS:4000\r\n'})}});scCalls[id]=c;
+    setTimeout(function(){try{c.peerConnection.getSenders().forEach(function(s){if(s.track&&s.track.kind==='video'){var p=s.getParameters();if(!p.encodings||!p.encodings.length)p.encodings=[{}];p.encodings[0].maxBitrate=4000000;p.encodings[0].maxFramerate=30;p.degradationPreference='maintain-framerate';s.setParameters(p)}})}catch(e){}},1500);c.on('close',function(){delete scCalls[id]});c.on('error',function(){delete scCalls[id]})}catch(e){}
 }
 function startShareVideo(){
   scCv=document.createElement('canvas');scCv.width=640;scCv.height=360;scCx=scCv.getContext('2d');scCx.fillStyle='#000';scCx.fillRect(0,0,640,360);
-  scStream=scCv.captureStream(20);
+  scStream=scCv.captureStream(30);try{scStream.getVideoTracks()[0].contentHint='motion'}catch(e){}
   if(sess)Object.keys(sess.m).forEach(function(id){if(id!==S.id)callScreen(id)});
 }
 function stopShare(){

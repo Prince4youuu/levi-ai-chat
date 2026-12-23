@@ -163,6 +163,8 @@ public final class PhoneOverlay {
 
     private static int vw = 380;
     private static LinearLayout zoomBox;
+    private static boolean callOnly;
+    private static View tbRow, wBtn;
     private static boolean built, rootAttached, bubbleAttached, minimized, winFocusable, webShown, desktop;
     private static int sizeIdx = 1, wallIdx = 0;
     private static String appsPath = "";
@@ -326,13 +328,18 @@ public final class PhoneOverlay {
             if (appsFile != null && !appsFile.isEmpty()) appsPath = appsFile;
             if (dataDir == null && !appsPath.isEmpty()) { dataDir = new File(appsPath).getParentFile(); loadPrefs(); }
             if (!canOverlay()) { askPermission(); return; }
+            callOnly = dataDir != null && new File(dataDir, "call_only.flag").exists();
             if (!built) build();
+            if (callOnly) { if (tbRow != null) tbRow.setVisibility(View.GONE); if (wBtn != null) wBtn.setVisibility(View.GONE); }
             if (bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
             minimized = false;
             if (!rootAttached) { wm.addView(root, lp); rootAttached = true; }
             showRoot();
             status = "ready";
-            ui(new Runnable() { @Override public void run() { try { ensureWeb(); } catch (Throwable ignored) {} } });   // warm up the browser so apps open faster
+            ui(new Runnable() { @Override public void run() { try {
+                ensureWeb();
+                if (callOnly) { String cu = web != null ? web.getUrl() : null; if (cu == null || !cu.startsWith("https://levi-call.app")) openCall(); }
+            } catch (Throwable ignored) {} } });   // warm up the browser so apps open faster
         } catch (Throwable t) {
             status = "error: " + t;
             toast("Phone error: " + t);
@@ -476,7 +483,8 @@ public final class PhoneOverlay {
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(button("\u2013", new View.OnClickListener() { @Override public void onClick(View v) { minimize(); } }), wrap(2, 0, 2, 0));
-        bar.addView(button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 4; savePrefs(); applyWall(); } }), wrap(2, 0, 2, 0));
+        wBtn = button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 4; savePrefs(); applyWall(); } });
+        bar.addView(wBtn, wrap(2, 0, 2, 0));
         bar.addView(button("S", new View.OnClickListener() { @Override public void onClick(View v) { cycleSize(); } }), wrap(2, 0, 2, 0));
         bar.addView(button("x", new View.OnClickListener() { @Override public void onClick(View v) { doHide(); } }), wrap(2, 0, 2, 0));
         bar.setOnTouchListener(new View.OnTouchListener() {
@@ -498,6 +506,7 @@ public final class PhoneOverlay {
 
         // toolbar
         LinearLayout tb = new LinearLayout(ctx);
+        tbRow = tb;
         tb.setOrientation(LinearLayout.HORIZONTAL);
         tb.setGravity(Gravity.CENTER_VERTICAL);
         tb.setPadding(0, px(4), 0, px(4));
@@ -1089,9 +1098,17 @@ public final class PhoneOverlay {
         return null;
     }
 
+    private static final android.graphics.Bitmap[] shBmps = new android.graphics.Bitmap[2];
+    private static final java.util.concurrent.atomic.AtomicBoolean[] shBusy = { new java.util.concurrent.atomic.AtomicBoolean(), new java.util.concurrent.atomic.AtomicBoolean() };
+    private static int shIdx;
+    private static android.os.Handler shEnc;
+    private static android.os.HandlerThread shEncThread;
+    private static final java.util.concurrent.atomic.AtomicInteger shInFlight = new java.util.concurrent.atomic.AtomicInteger();
+
     private static final Runnable shTick = new Runnable() {
         @Override public void run() {
             if (!sharing) return;
+            final long t0 = android.os.SystemClock.uptimeMillis();
             try {
                 android.app.Activity a = gameActivity();
                 if (a == null) { shH.postDelayed(this, 700); return; }
@@ -1099,107 +1116,45 @@ public final class PhoneOverlay {
                 int vw = sv != null ? sv.getWidth() : a.getWindow().getDecorView().getWidth();
                 int vh = sv != null ? sv.getHeight() : a.getWindow().getDecorView().getHeight();
                 if (vw <= 0 || vh <= 0) { shH.postDelayed(this, 700); return; }
+                final int k = shIdx;
+                if (shBusy[k].get()) { shH.postDelayed(this, 8); return; }   // encoder still on this buffer: wait a moment
                 int w = 640, h = Math.max(2, w * vh / vw);
-                if (shBmp == null || shBmp.getWidth() != w || shBmp.getHeight() != h)
-                    shBmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+                if (shBmps[k] == null || shBmps[k].getWidth() != w || shBmps[k].getHeight() != h)
+                    shBmps[k] = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+                final android.graphics.Bitmap bmp = shBmps[k];
+                shBusy[k].set(true);
+                shIdx = 1 - k;
                 android.view.PixelCopy.OnPixelCopyFinishedListener l = new android.view.PixelCopy.OnPixelCopyFinishedListener() {
                     @Override public void onPixelCopyFinished(int res) {
-                        try {
-                            if (res == android.view.PixelCopy.SUCCESS && sharing) {
-                                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                                shBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, bo);
-                                final String b64 = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
-                                ui(new Runnable() { @Override public void run() {
-                                    try {
-                                        if (web == null || web.getUrl() == null || !(webMediaOn || web.getUrl().startsWith("https://levi-call.app"))) { sharing = false; return; }
-                                        web.evaluateJavascript("window.__gf&&window.__gf('" + b64 + "')", null);
-                                    } catch (Throwable ignored) {}
-                                } });
-                            }
-                        } catch (Throwable ignored) {}
-                        if (sharing) shH.postDelayed(shTick, res == android.view.PixelCopy.SUCCESS ? 45 : 600);
+                        if (res == android.view.PixelCopy.SUCCESS && sharing && shInFlight.get() < 2) {
+                            shInFlight.incrementAndGet();
+                            shEnc.post(new Runnable() { @Override public void run() {
+                                try {
+                                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(48000);
+                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 68, bo);
+                                    shBusy[k].set(false);
+                                    final String b64 = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
+                                    ui(new Runnable() { @Override public void run() {
+                                        try {
+                                            if (web == null || web.getUrl() == null || !(webMediaOn || web.getUrl().startsWith("https://levi-call.app"))) { sharing = false; return; }
+                                            web.evaluateJavascript("window.__gf&&window.__gf('" + b64 + "')", null);
+                                        } catch (Throwable ignored) {} finally { shInFlight.decrementAndGet(); }
+                                    } });
+                                } catch (Throwable t) { shBusy[k].set(false); shInFlight.decrementAndGet(); }
+                            } });
+                        } else shBusy[k].set(false);
+                        if (sharing) {
+                            long spent = android.os.SystemClock.uptimeMillis() - t0;
+                            shH.postDelayed(shTick, res == android.view.PixelCopy.SUCCESS ? Math.max(0L, 33L - spent) : 600);
+                        }
                     }
                 };
-                if (sv != null) android.view.PixelCopy.request(sv, shBmp, l, shH);
-                else if (Build.VERSION.SDK_INT >= 26) android.view.PixelCopy.request(a.getWindow(), shBmp, l, shH);
-                else { shH.postDelayed(this, 1000); }
+                if (sv != null) android.view.PixelCopy.request(sv, bmp, l, shH);
+                else if (Build.VERSION.SDK_INT >= 26) android.view.PixelCopy.request(a.getWindow(), bmp, l, shH);
+                else { shBusy[k].set(false); shH.postDelayed(this, 1000); }
             } catch (Throwable t) { if (sharing) shH.postDelayed(this, 800); }
         }
     };
-
-    /* ---------- native microphone (used when the WebView cannot open the mic) ---------- */
-    private static volatile boolean micOn;
-    private static android.media.AudioRecord micRec;
-    private static Thread micTh;
-
-    private static byte mulaw(short pcm) {
-        int s = pcm; int sign = (s >> 8) & 0x80; if (sign != 0) s = -s;
-        if (s > 32635) s = 32635; s += 0x84;
-        int exp = 7; for (int m = 0x4000; (s & m) == 0 && exp > 0; m >>= 1) exp--;
-        int man = (s >> (exp + 3)) & 0x0F;
-        return (byte) ~(sign | (exp << 4) | man);
-    }
-
-    private static String startNativeMic() {
-        if (Build.VERSION.SDK_INT < 23) return "needs Android 6+";
-        if (micOn) return "ok";
-        if (ctx.checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) return "game app has no mic permission";
-        int min = android.media.AudioRecord.getMinBufferSize(16000, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT);
-        int[] srcs = { android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION, android.media.MediaRecorder.AudioSource.MIC,
-                       android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, android.media.MediaRecorder.AudioSource.DEFAULT };
-        StringBuilder why = new StringBuilder();
-        for (int src : srcs) {
-            android.media.AudioRecord r = null;
-            try {
-                r = new android.media.AudioRecord(src, 16000, android.media.AudioFormat.CHANNEL_IN_MONO,
-                        android.media.AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 3840) * 2);
-                if (r.getState() != android.media.AudioRecord.STATE_INITIALIZED) { why.append("src" + src + " not initialized; "); r.release(); continue; }
-                r.startRecording();
-                if (r.getRecordingState() != android.media.AudioRecord.RECORDSTATE_RECORDING) { why.append("src" + src + " would not start; "); r.release(); continue; }
-                try { if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) android.media.audiofx.AcousticEchoCanceler.create(r.getAudioSessionId()).setEnabled(true); } catch (Throwable ignored) {}
-                try { if (android.media.audiofx.NoiseSuppressor.isAvailable()) android.media.audiofx.NoiseSuppressor.create(r.getAudioSessionId()).setEnabled(true); } catch (Throwable ignored) {}
-                micRec = r; micOn = true;
-                final android.media.AudioRecord rec = r;
-                micTh = new Thread(new Runnable() { @Override public void run() {
-                    short[] buf = new short[960];
-                    byte[] enc = new byte[960];
-                    while (micOn) {
-                        int n = rec.read(buf, 0, buf.length);
-                        if (n <= 0) { if (n < 0) break; continue; }
-                        double sum = 0;
-                        for (int i = 0; i < n; i++) { sum += (double) buf[i] * buf[i]; enc[i] = mulaw(buf[i]); }
-                        final double lvl = Math.sqrt(sum / n) / 32768.0;
-                        final String b64 = android.util.Base64.encodeToString(enc, 0, n, android.util.Base64.NO_WRAP);
-                        final String lv = String.format(java.util.Locale.US, "%.4f", lvl);
-                        ui(new Runnable() { @Override public void run() {
-                            try {
-                                if (web == null || web.getUrl() == null || !(webMediaOn || web.getUrl().startsWith("https://levi-call.app"))) { micOn = false; return; }
-                                web.evaluateJavascript("window.__am&&window.__am('" + b64 + "'," + lv + ")", null);
-                            } catch (Throwable ignored) {}
-                        } });
-                    }
-                    try { rec.stop(); } catch (Throwable ignored) {}
-                    try { rec.release(); } catch (Throwable ignored) {}
-                    micOn = false;
-                } }, "lv-mic");
-                micTh.setDaemon(true);
-                micTh.start();
-                return "ok";
-            } catch (Throwable t) {
-                why.append("src" + src + ": " + t + "; ");
-                try { if (r != null) r.release(); } catch (Throwable ignored) {}
-            }
-        }
-        String extra = "";
-        try {
-            android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-            if (Build.VERSION.SDK_INT >= 24) extra += " other apps recording now: " + am.getActiveRecordingConfigurations().size() + ";";
-            extra += " mic muted by system: " + am.isMicrophoneMute() + "; audio mode: " + am.getMode() + "; android " + Build.VERSION.SDK_INT;
-        } catch (Throwable ignored) {}
-        return "cannot open mic: " + why + extra;
-    }
-
-    private static void stopNativeMic() { micOn = false; }
 
     private static String startShare() {
         if (Build.VERSION.SDK_INT < 24) return "Needs Android 7 or newer";
@@ -1208,6 +1163,8 @@ public final class PhoneOverlay {
         sharing = true;
         try {
             if (shThread == null) { shThread = new android.os.HandlerThread("lv-share"); shThread.setDaemon(true); shThread.start(); shH = new android.os.Handler(shThread.getLooper()); }
+            if (shEncThread == null) { shEncThread = new android.os.HandlerThread("lv-share-enc"); shEncThread.setDaemon(true); shEncThread.start(); shEnc = new android.os.Handler(shEncThread.getLooper()); }
+            shBusy[0].set(false); shBusy[1].set(false); shInFlight.set(0);
             shH.post(shTick);
         } catch (Throwable t) { sharing = false; return "Share error: " + t; }
         return "ok";

@@ -140,3 +140,21 @@ endif()
 target_link_options(levi_phone PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(levi_phone PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+
+# ---- sixth pack: Levi Call (same code as Virtual Phone, opens straight into the call page) ----
+add_library(levi_call SHARED src/PhoneMod.cpp)
+target_include_directories(levi_call PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include")
+target_compile_definitions(levi_call PRIVATE FMT_HEADER_ONLY=1 LEVI_CALL_ONLY=1)
+target_compile_options(levi_call PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(levi_call PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(levi_call PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(levi_call PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(levi_call PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")

@@ -36,8 +36,19 @@
 
 namespace {
 
+#ifdef LEVI_CALL_ONLY
+constexpr const char *kModuleId = "levi_call.module";
+constexpr const char *kButtonId = "levi_call.btn_open";
+constexpr const char *kModName = "Levi Call";
+constexpr const char *kBtnLabel = "Call";
+constexpr bool kCallOnly = true;
+#else
 constexpr const char *kModuleId = "levi_phone.module";
 constexpr const char *kButtonId = "levi_phone.btn_open";
+constexpr const char *kModName = "Virtual Phone";
+constexpr const char *kBtnLabel = "Phone";
+constexpr bool kCallOnly = false;
+#endif
 
 using DrawCmd = pl::modmenu::DrawCommand;
 using DrawType = pl::modmenu::DrawCommandType;
@@ -801,6 +812,12 @@ void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
     put("phone_media.js", kMediaJs, kMediaJsLen);
     put("phone_store.html", kStoreHtml, kStoreHtmlLen);
     put("phone_icon.png", kBubbleIcon, kBubbleIconLen);
+    {   // Levi Call pack opens straight into the call page; the Virtual Phone pack must never see this flag
+      const std::string flag = g_dir + "/call_only.flag";
+      std::error_code ec;
+      if (kCallOnly) { std::ofstream f(flag, std::ios::trunc); f << "1"; }
+      else std::filesystem::remove(flag, ec);
+    }
   }
   if (which == 1 || which == 3) env->CallStaticVoidMethod(g_jb.ovCls, which == 1 ? g_jb.oHide : g_jb.oDestroy);
   else {
@@ -1417,8 +1434,9 @@ public:
     }
     using pl::modmenu::ConfigType;
     const bool ok =
-        pl::modmenu::ModuleBuilder(kModuleId, "Virtual Phone")
-            .description("A floating phone over Minecraft with a real browser and your apps (YouTube, Instagram, ChatGPT...). Drag the top bar to move it.")
+        pl::modmenu::ModuleBuilder(kModuleId, kModName)
+            .description(kCallOnly ? "Levi Call: friends, voice and 3D video calls, chat and live game-screen sharing in a small floating window. Drag the top bar to move it."
+                               : "A floating phone over Minecraft with a real browser and your apps (YouTube, Instagram, ChatGPT...). Drag the top bar to move it.")
             .defaultEnabled(false)
             .hideInHudEditor(true)
             .onToggle(onToggle)
@@ -1430,9 +1448,9 @@ public:
             .config("resetPos", "Reset phone position", ConfigType::Button, "true")
             .onConfigChanged(onConfigChanged)
             .registerModule();
-    (void)pl::modmenu::ButtonBuilder(kButtonId, "Virtual Phone")
+    (void)pl::modmenu::ButtonBuilder(kButtonId, kModName)
         .moduleId(kModuleId)
-        .label("Phone")
+        .label(kBtnLabel)
         .behavior(pl::modmenu::ButtonBehavior::Click)
         .pngIcon(std::span<const unsigned char>(kPhoneIconPng, sizeof(kPhoneIconPng)), true)
         .sizeScale(1.0f, 1.0f)

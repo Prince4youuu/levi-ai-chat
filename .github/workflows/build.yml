@@ -111,6 +111,21 @@ jobs:
           name: virtual-phone-levipack
           path: dist/virtual-phone.levipack
 
+      - name: Package Levi Call
+        run: |
+          mkdir -p dist/call
+          cp build/out/liblevi_call.so dist/call/
+          cp manifest_call.json dist/call/manifest.json
+          cd dist/call
+          zip -r ../levi-call.levipack manifest.json liblevi_call.so
+          cd ..
+          unzip -l levi-call.levipack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: levi-call-levipack
+          path: dist/levi-call.levipack
+
       - name: Publish packs to builds branch
         run: |
           mkdir -p /tmp/pub
