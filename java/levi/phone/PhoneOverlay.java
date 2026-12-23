@@ -1118,7 +1118,7 @@ public final class PhoneOverlay {
                 if (vw <= 0 || vh <= 0) { shH.postDelayed(this, 700); return; }
                 final int k = shIdx;
                 if (shBusy[k].get()) { shH.postDelayed(this, 8); return; }   // encoder still on this buffer: wait a moment
-                int w = 640, h = Math.max(2, w * vh / vw);
+                int w = 576, h = Math.max(2, w * vh / vw);
                 if (shBmps[k] == null || shBmps[k].getWidth() != w || shBmps[k].getHeight() != h)
                     shBmps[k] = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
                 final android.graphics.Bitmap bmp = shBmps[k];
@@ -1131,7 +1131,7 @@ public final class PhoneOverlay {
                             shEnc.post(new Runnable() { @Override public void run() {
                                 try {
                                     java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(48000);
-                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 68, bo);
+                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 62, bo);
                                     shBusy[k].set(false);
                                     final String b64 = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
                                     ui(new Runnable() { @Override public void run() {

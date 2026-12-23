@@ -67,6 +67,30 @@ button.sm{padding:6px 10px;font-size:12px}
 @keyframes lgsh{to{left:130%}}
 .chips{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:12px}
 .chips span{padding:4px 9px;border-radius:12px;background:rgba(255,255,255,.08);font-size:11px;color:#bae6fd}
+
+/* ---- v3 friend list look ---- */
+.top{padding:9px 10px;border-radius:16px;border:1px solid transparent;background:linear-gradient(rgba(9,20,46,.82),rgba(9,20,46,.82)) padding-box,linear-gradient(135deg,#38bdf8,#6366f1,#a855f7) border-box;box-shadow:0 4px 18px rgba(56,130,246,.18)}
+.top img{width:44px;height:44px;border-radius:12px;border:2px solid #38bdf8;box-shadow:0 0 12px #38bdf866}
+.top b{font-size:15px}
+#tabs{padding:4px;border-radius:15px;background:rgba(255,255,255,.07);border:1px solid rgba(125,211,252,.18);gap:4px}
+#tabs button{background:transparent;color:#a5c4ee;border-radius:11px;padding:8px 4px;transition:all .2s}
+#tabs button.on{background:linear-gradient(90deg,#2563eb,#6366f1);color:#fff;box-shadow:0 2px 12px rgba(99,102,241,.55)}
+.sec{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#7dd3fc;margin:10px 4px 5px;display:flex;align-items:center;gap:8px}
+.sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(125,211,252,.4),transparent)}
+.row{position:relative;gap:10px;padding:9px 10px;border-radius:15px;border:1px solid transparent;margin-bottom:8px;
+ background:linear-gradient(rgba(10,22,48,.86),rgba(10,22,48,.86)) padding-box,linear-gradient(135deg,rgba(100,116,139,.5),rgba(71,85,105,.3)) border-box;animation:rowin .35s ease both}
+.row.on{background:linear-gradient(rgba(10,26,52,.88),rgba(10,26,52,.88)) padding-box,linear-gradient(135deg,#22d3ee,#6366f1,#4ade80) border-box;box-shadow:0 0 14px rgba(34,211,238,.22)}
+@keyframes rowin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.row img{width:42px;height:42px;border-radius:12px;border:2px solid #475569;filter:grayscale(.6) brightness(.85)}
+.row.on img{border-color:#4ade80;filter:none;box-shadow:0 0 10px #4ade8077}
+.row b{font-size:14px}
+.row small{display:flex;align-items:center}
+button.grn{background:linear-gradient(90deg,#16a34a,#22c55e);box-shadow:0 2px 10px rgba(34,197,94,.4)}
+button.gray{background:rgba(148,163,184,.22);color:#dbeafe}
+button.sm{border-radius:12px}
+.empty{padding:18px 10px;border-radius:14px;border:1px dashed rgba(125,211,252,.3);background:rgba(255,255,255,.04)}
+#credit{position:fixed;right:9px;bottom:6px;z-index:50;pointer-events:none;font-size:10px;letter-spacing:.04em;color:#bae6fd;opacity:.8;padding:2px 9px;border-radius:10px;background:rgba(8,18,40,.6);border:1px solid rgba(125,211,252,.25);backdrop-filter:blur(4px)}
+#credit b{color:#fff;font-weight:700}
 </style></head><body>
 
 <div id="login" class="scr">
@@ -82,6 +106,7 @@ button.sm{padding:6px 10px;font-size:12px}
   </div>
 </div>
 
+<div id="credit">made by <b>Prince4youuu</b></div>
 <div id="main" class="scr">
   <div class="top"><img id="me"><div class="w"><b id="mn"></b><small id="mi"></small></div><button class="gray sm" id="lo">Logout</button></div>
   <div id="tabs"><button data-t="f" class="on">Friends</button><button data-t="r" id="tr">Requests</button><button data-t="a">Add</button></div>
@@ -257,7 +282,7 @@ function addFriend(f,mc){S.friends[f]=mc||f;S.out=S.out.filter(function(x){retur
 var tabsEl=$('tabs');
 Array.prototype.forEach.call(tabsEl.children,function(b){b.onclick=function(){tab=b.getAttribute('data-t');render()}});
 function row(f,mc,right,sub){
-  var d=document.createElement('div');d.className='row';
+  var d=document.createElement('div');d.className='row'+(online[f]?' on':'');
   var im=document.createElement('img');im.src=skinH(mc);fb(im,skinH);
   var w=document.createElement('div');w.className='w';
   var b=document.createElement('b');b.textContent=mc;var s=document.createElement('small');s.innerHTML=sub;
@@ -273,11 +298,15 @@ function render(){
   if(tab==='f'){
     var ids=Object.keys(S.friends).sort(function(a,b){return (online[b]?1:0)-(online[a]?1:0)||a.localeCompare(b)});
     if(!ids.length&&!S.out.length){t.innerHTML='<div class="empty">No friends yet.<br>Open the Add tab and type a friend\'s name.</div>';return}
+    var nOn=ids.filter(function(f){return online[f]}).length,sec1=0,sec2=0;
     ids.forEach(function(f){
       var on=online[f];
+      if(on&&!sec1){sec1=1;var s1=document.createElement('div');s1.className='sec';s1.textContent='Online - '+nOn;t.appendChild(s1)}
+      if(!on&&!sec2){sec2=1;var s2=document.createElement('div');s2.className='sec';s2.textContent='Offline - '+(ids.length-nOn);t.appendChild(s2)}
       t.appendChild(row(f,S.friends[f],on?[btn('Call','grn',function(){startCall(f,false)}),btn('Video','grn',function(){startCall(f,true)}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})]:[btn('Offline','gray',function(){toast(f+' is offline - they must open Levi Call')}),btn('X','gray',function(){if(confirm('Remove '+f+'?')){delete S.friends[f];save();render()}})],
         '<span class="dot '+(on?'on':'')+'"></span>'+f+(on?' - online':' - offline')));
     });
+    if(S.out.length){var s3=document.createElement('div');s3.className='sec';s3.textContent='Pending';t.appendChild(s3)}
     S.out.forEach(function(f){
       var on=online[f];
       t.appendChild(row(f,f,[btn('Cancel','gray',function(){S.out=S.out.filter(function(x){return x!==f});save();render()})],
