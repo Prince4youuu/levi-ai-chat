@@ -288,15 +288,34 @@ public final class PhoneOverlay {
         try { return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx); } catch (Throwable t) { return false; }
     }
 
+    private static long lastAsk;
     private static void askPermission() {
         status = "need-permission";
-        toast("Allow 'Display over other apps' for this app, then turn Virtual Phone off and on again.");
+        String app = ctx.getPackageName();
+        try { app = ctx.getPackageManager().getApplicationLabel(ctx.getApplicationInfo()) + " (" + ctx.getPackageName() + ")"; } catch (Throwable ignored) {}
+        long now = System.currentTimeMillis();
+        long prev = lastAsk;
+        try {
+            File f = dataDir != null ? new File(dataDir, "perm_ask.txt") : null;
+            if (f != null && f.exists()) prev = Math.max(prev, Long.parseLong(readAll(f).trim()));
+        } catch (Throwable ignored) {}
+        if (now - prev < 10 * 60 * 1000L) {
+            toast("Virtual Phone needs 'Display over other apps' for " + app + ". Turn it on in Android Settings > Apps, then switch the module off and on.");
+            return;
+        }
+        lastAsk = now;
+        try { if (dataDir != null) { FileOutputStream o = new FileOutputStream(new File(dataDir, "perm_ask.txt")); o.write(String.valueOf(now).getBytes("UTF-8")); o.close(); } } catch (Throwable ignored) {}
+        toast("Allow 'Display over other apps' for " + app + ", then come back and turn Virtual Phone off and on again.");
         try {
             Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.getPackageName()));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ctx.startActivity(i);
         } catch (Throwable t) {
-            status = "error: " + t;
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(i);
+            } catch (Throwable t2) { status = "error: " + t2; }
         }
     }
 
@@ -728,6 +747,13 @@ public final class PhoneOverlay {
         @JavascriptInterface public void shareStop() { stopShare(); }
         @JavascriptInterface public String micStart() { if (!callPage()) return "not allowed"; return startNativeMic(); }
         @JavascriptInterface public void micStop() { stopNativeMic(); }
+        @JavascriptInterface public void webMedia(final String kind, final String id) {
+            if (kind == null || id == null || !id.matches("r[0-9]{1,6}") || !(kind.equals("mic") || kind.equals("screen"))) return;
+            new Thread(new Runnable() { @Override public void run() { handleWebMedia(kind, id); } }).start();
+        }
+        @JavascriptInterface public void webMediaStop(String kind) {
+            if ("mic".equals(kind)) stopNativeMic(); else if ("screen".equals(kind)) stopShare();
+        }
         private boolean trusted() { String u = urlOnUi(); return u != null && u.startsWith("https://levi-store.app"); }
         @JavascriptInterface public void getApp(final String pkg) {
             if (!trusted() || pkg == null || !pkg.matches("[A-Za-z0-9_.]{3,80}")) return;
@@ -1060,7 +1086,7 @@ public final class PhoneOverlay {
                                 final String b64 = android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
                                 ui(new Runnable() { @Override public void run() {
                                     try {
-                                        if (web == null || web.getUrl() == null || !web.getUrl().startsWith("https://levi-call.app")) { sharing = false; return; }
+                                        if (web == null || web.getUrl() == null || !(webMediaOn || web.getUrl().startsWith("https://levi-call.app"))) { sharing = false; return; }
                                         web.evaluateJavascript("window.__gf&&window.__gf('" + b64 + "')", null);
                                     } catch (Throwable ignored) {}
                                 } });
@@ -1122,7 +1148,7 @@ public final class PhoneOverlay {
                         final String lv = String.format(java.util.Locale.US, "%.4f", lvl);
                         ui(new Runnable() { @Override public void run() {
                             try {
-                                if (web == null || web.getUrl() == null || !web.getUrl().startsWith("https://levi-call.app")) { micOn = false; return; }
+                                if (web == null || web.getUrl() == null || !(webMediaOn || web.getUrl().startsWith("https://levi-call.app"))) { micOn = false; return; }
                                 web.evaluateJavascript("window.__am&&window.__am('" + b64 + "'," + lv + ")", null);
                             } catch (Throwable ignored) {}
                         } });
@@ -1204,6 +1230,84 @@ public final class PhoneOverlay {
             urlBox.setText("");
             web.loadDataWithBaseURL("https://levi-store.app/", readAll(f), "text/html", "UTF-8", null);
         } catch (Throwable t) { toast("Store error: " + t); }
+    }
+
+    /* ---------- camera / mic for ordinary websites (camera = your Minecraft screen) ---------- */
+    private static volatile boolean webMediaOn;
+    private static final java.util.HashSet<String> mediaOk = new java.util.HashSet<String>();
+    private static LinearLayout permBar;
+    private static TextView permTv;
+    private interface Ans { void done(boolean ok); }
+    private static Ans permAns;
+
+    private static void answerWeb(final String id, final String r) {
+        ui(new Runnable() { @Override public void run() {
+            try { if (web != null) web.evaluateJavascript("window.__lvres&&window.__lvres('" + id + "','" + r.replace("\\", " ").replace("'", " ") + "')", null); } catch (Throwable ignored) {}
+        } });
+    }
+
+    private static void handleWebMedia(final String kind, final String id) {
+        final String u = urlOnUi();
+        if (u == null || !(u.startsWith("http://") || u.startsWith("https://")) || u.contains("levi-call.app")) { answerWeb(id, "denied"); return; }
+        String h = "this page";
+        try { String hh = Uri.parse(u).getHost(); if (hh != null) h = hh; } catch (Throwable ignored) {}
+        final String host = h, key = h + "|" + kind;
+        boolean known; synchronized (mediaOk) { known = mediaOk.contains(key); }
+        boolean ok = known;
+        if (!known) {
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final boolean[] res = new boolean[1];
+            ui(new Runnable() { @Override public void run() {
+                askMedia(host, kind, new Ans() { @Override public void done(boolean a) { res[0] = a; latch.countDown(); } });
+            } });
+            try { latch.await(40, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable ignored) {}
+            ok = res[0];
+            if (ok) synchronized (mediaOk) { mediaOk.add(key); }
+        }
+        if (!ok) { answerWeb(id, "denied"); return; }
+        webMediaOn = true;
+        String r = kind.equals("mic") ? startNativeMic() : startShare();
+        answerWeb(id, r);
+    }
+
+    private static void askMedia(String host, String kind, Ans a) {
+        if (content == null) { a.done(false); return; }
+        if (permBar == null) {
+            permBar = new LinearLayout(ctx);
+            permBar.setOrientation(LinearLayout.HORIZONTAL);
+            permBar.setGravity(Gravity.CENTER_VERTICAL);
+            permBar.setPadding(px(8), px(6), px(8), px(6));
+            permBar.setBackground(rounded(0xEE0B1B3A, 10));
+            permTv = label("", 12, Color.WHITE);
+            permBar.addView(permTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            permBar.addView(button("Allow", new View.OnClickListener() { @Override public void onClick(View v) { finishAsk(true); } }), wrap(4, 0, 0, 0));
+            permBar.addView(button("Block", new View.OnClickListener() { @Override public void onClick(View v) { finishAsk(false); } }), wrap(4, 0, 0, 0));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+            lp.setMargins(px(6), 0, px(6), px(6));
+            content.addView(permBar, lp);
+        }
+        if (permAns != null) { Ans old = permAns; permAns = null; old.done(false); }
+        permAns = a;
+        permTv.setText(host + (kind.equals("mic") ? " wants to use your microphone" : " wants your Minecraft screen as its camera / screen share"));
+        permBar.setVisibility(View.VISIBLE);
+        permBar.bringToFront();
+    }
+
+    private static void finishAsk(boolean ok) {
+        Ans a = permAns; permAns = null;
+        if (permBar != null) permBar.setVisibility(View.GONE);
+        if (a != null) a.done(ok);
+    }
+
+    private static String mediaJs;
+    private static void applyMedia() {
+        if (web == null) return;
+        String u = web.getUrl();
+        if (u == null || !u.startsWith("http") || u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-store.app")) return;
+        try {
+            if (mediaJs == null) { File f = new File(dataDir, "phone_media.js"); if (f.exists()) mediaJs = readAll(f); }
+            if (mediaJs != null) web.evaluateJavascript(mediaJs, null);
+        } catch (Throwable ignored) {}
     }
 
     private static void openImagine() {
@@ -1332,13 +1436,17 @@ public final class PhoneOverlay {
                     return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
                 return null;
             }
-            @Override public void onPageStarted(WebView v, String u, Bitmap fav) { if (v != null) v.evaluateJavascript("window.__lpad=0;window.__lpka=0;window.__lpvo=0;", null); }
+            @Override public void onPageStarted(WebView v, String u, Bitmap fav) {
+                if (webMediaOn) { webMediaOn = false; stopNativeMic(); stopShare(); }
+                if (v != null) v.evaluateJavascript("window.__lpad=0;window.__lpka=0;window.__lpvo=0;", null);
+            }
             @Override public void onPageCommitVisible(WebView v, String u) { applyVw(); }
             @Override public void onPageFinished(WebView v, String u) {
                 applyVw();
                 fitSoon();
                 applyAdJs();
                 applyKeepAlive();
+                applyMedia();
                 if (u != null && !u.startsWith("about:") && !winFocusable) urlBox.setText(u);
                 v.evaluateJavascript(
                         "(function(){if(window.__lp)return;window.__lp=1;"
@@ -1352,7 +1460,7 @@ public final class PhoneOverlay {
             @Override public void onProgressChanged(WebView v, int p) {
                 if (progBar == null) return;
                 progBar.setProgress(p);
-                if (p >= 25) { applyVw(); applyAdJs(); applyKeepAlive(); }
+                if (p >= 25) { applyVw(); applyAdJs(); applyKeepAlive(); applyMedia(); }
                 progBar.setVisibility(p < 100 && webShown ? View.VISIBLE : View.INVISIBLE);
             }
             @Override public void onPermissionRequest(final PermissionRequest req) {

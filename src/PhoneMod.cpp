@@ -798,6 +798,7 @@ void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
     put("phone_call.html", kCallHtml, kCallHtmlLen);
     put("phone_music.html", kMusicHtml, kMusicHtmlLen);
     put("phone_imagine.html", kImagineHtml, kImagineHtmlLen);
+    put("phone_media.js", kMediaJs, kMediaJsLen);
     put("phone_store.html", kStoreHtml, kStoreHtmlLen);
     put("phone_icon.png", kBubbleIcon, kBubbleIconLen);
   }
