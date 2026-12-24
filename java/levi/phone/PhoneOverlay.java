@@ -63,7 +63,7 @@ public final class PhoneOverlay {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
     private static final String UA_DESKTOP =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final String MARK = "# defaults-v11";
+    private static final String MARK = "# defaults-v12";
     private static final String DEFAULT_APPS =
             "# Virtual Phone apps - one per line:  Name|link|#color|desktop\n"
             + "# link = a website (https://...), an installed app (app:com.package.name) or call: (avatar voice call)\n"
@@ -71,6 +71,7 @@ public final class PhoneOverlay {
             + MARK + "\n"
             + "Call|call:|#7C3AED\n"
             + "AI Imagine|imagine:|#8B5CF6\n"
+            + "Raven AI|gothic:|#BE185D\n"
             + "SpotyMusic|music:|#1ED760\n"
             + "App Store|store:|#10B981\n"
             + "Discord|https://discord.com/login|#5865F2|desktop\n"
@@ -148,7 +149,7 @@ public final class PhoneOverlay {
     private static void applyAdJs() {
         if (web == null || !adBlock) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-store.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){if(window.__lpad)return;window.__lpad=1;"
             + "var st=document.createElement('style');st.textContent=\"" + AD_CSS.replace("\"", "\\\"") + "\";(document.head||document.documentElement).appendChild(st);"
             + "if(/youtube\\.com$/.test(location.hostname)){setInterval(function(){try{"
@@ -166,7 +167,7 @@ public final class PhoneOverlay {
     private static boolean callOnly;
     private static View tbRow, wBtn;
     private static boolean built, rootAttached, bubbleAttached, minimized, winFocusable, webShown, desktop;
-    private static int sizeIdx = 1, wallIdx = 0;
+    private static int sizeIdx = 1, wallIdx = 4, wallV = 0;
     private static String appsPath = "";
     private static volatile String status = "idle";
     private static File dataDir;
@@ -273,15 +274,17 @@ public final class PhoneOverlay {
             String l;
             while ((l = r.readLine()) != null) {
                 if (l.startsWith("size=")) sizeIdx = Math.max(0, Math.min(3, Integer.parseInt(l.substring(5).trim())));
-                if (l.startsWith("wall=")) wallIdx = Math.max(0, Math.min(3, Integer.parseInt(l.substring(5).trim())));
+                if (l.startsWith("wall=")) wallIdx = Math.max(0, Math.min(4, Integer.parseInt(l.substring(5).trim())));
+                else if (l.startsWith("wallv=")) wallV = Integer.parseInt(l.substring(6).trim());
             }
             r.close();
+            if (wallV < 2) wallIdx = 4;   // new animated gothic-girl wallpaper becomes the default once
         } catch (Throwable ignored) {}
     }
     private static void savePrefs() {
         try {
             Writer w = new OutputStreamWriter(new FileOutputStream(new File(dataDir, "phone_prefs.txt")), "UTF-8");
-            w.write("size=" + sizeIdx + "\nwall=" + wallIdx + "\n");
+            w.write("size=" + sizeIdx + "\nwall=" + wallIdx + "\nwallv=2\n");
             w.close();
         } catch (Throwable ignored) {}
     }
@@ -483,7 +486,7 @@ public final class PhoneOverlay {
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(button("\u2013", new View.OnClickListener() { @Override public void onClick(View v) { minimize(); } }), wrap(2, 0, 2, 0));
-        wBtn = button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 4; savePrefs(); applyWall(); } });
+        wBtn = button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 5; savePrefs(); applyWall(); } });
         bar.addView(wBtn, wrap(2, 0, 2, 0));
         bar.addView(button("S", new View.OnClickListener() { @Override public void onClick(View v) { cycleSize(); } }), wrap(2, 0, 2, 0));
         bar.addView(button("x", new View.OnClickListener() { @Override public void onClick(View v) { doHide(); } }), wrap(2, 0, 2, 0));
@@ -573,8 +576,8 @@ public final class PhoneOverlay {
             Bitmap b = null;
             int mode;
             if (wallIdx <= 1 && dataDir != null) b = BitmapFactory.decodeFile(new File(dataDir, wallIdx == 0 ? "phone_wall.jpg" : "phone_wall2.jpg").getPath());
-            mode = wallIdx == 0 ? 0 : wallIdx == 1 ? 3 : wallIdx == 2 ? 1 : 2;   // 0 girl+petals, 3 girl close-up+orbs, 1 aurora, 2 sunset
-            if (mode <= 3 && (mode == 0 || mode == 3) && b == null) mode = 1;
+            mode = wallIdx == 0 ? 0 : wallIdx == 1 ? 3 : wallIdx == 2 ? 1 : wallIdx == 3 ? 2 : 4;   // 0 girl+petals, 3 close-up, 1 aurora, 2 sunset, 4 gothic girl
+            if ((mode == 0 || mode == 3) && b == null) mode = 1;
             wall.set(mode, b);
         } catch (Throwable t) { status = "wallpaper: " + t; }
     }
@@ -595,10 +598,219 @@ public final class PhoneOverlay {
             for (int i = 0; i < fx.length; i++) { fx[i] = r.nextFloat(); fy[i] = r.nextFloat(); fs[i] = 0.5f + r.nextFloat(); fp[i] = r.nextFloat() * 6.28f; }
         }
         void set(int md, Bitmap b) { mode = md; bmp = b; invalidate(); }
+
+        // ---------- animated cute gothic girl (all drawn in code, original art) ----------
+        private void fillOval(android.graphics.Canvas c, float cx, float cy, float rx, float ry, int col) {
+            p.setShader(null); p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(col);
+            rf.set(cx - rx, cy - ry, cx + rx, cy + ry); c.drawOval(rf, p);
+        }
+        private void heart(android.graphics.Canvas c, float x, float y, float s2, int col) {
+            p.setShader(null); p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(col);
+            android.graphics.Path hp = new android.graphics.Path();
+            hp.moveTo(x, y + s2 * 0.9f);
+            hp.cubicTo(x - s2 * 1.5f, y - s2 * 0.1f, x - s2 * 0.7f, y - s2 * 1.1f, x, y - s2 * 0.35f);
+            hp.cubicTo(x + s2 * 0.7f, y - s2 * 1.1f, x + s2 * 1.5f, y - s2 * 0.1f, x, y + s2 * 0.9f);
+            c.drawPath(hp, p);
+        }
+        private void sparkle(android.graphics.Canvas c, float x, float y, float s2, int col) {
+            p.setShader(null); p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(col);
+            android.graphics.Path sp = new android.graphics.Path();
+            sp.moveTo(x, y - s2); sp.quadTo(x, y, x + s2, y); sp.quadTo(x, y, x, y + s2); sp.quadTo(x, y, x - s2, y); sp.quadTo(x, y, x, y - s2);
+            c.drawPath(sp, p);
+        }
+        private void bat(android.graphics.Canvas c, float x, float y, float s2, float ph, int col) {
+            float f = (float) Math.sin(ph);
+            p.setShader(null); p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(col);
+            for (int side = -1; side <= 1; side += 2) {
+                android.graphics.Path wp = new android.graphics.Path();
+                wp.moveTo(x, y);
+                wp.quadTo(x + side * s2 * 0.6f, y - s2 * (0.5f + 0.9f * f), x + side * s2 * 1.5f, y - s2 * 0.15f * f - s2 * 0.1f);
+                wp.quadTo(x + side * s2 * 1.1f, y + s2 * 0.15f, x + side * s2 * 0.85f, y + s2 * 0.05f);
+                wp.quadTo(x + side * s2 * 0.55f, y + s2 * 0.35f, x + side * s2 * 0.3f, y + s2 * 0.12f);
+                wp.quadTo(x + side * s2 * 0.1f, y + s2 * 0.3f, x, y + s2 * 0.18f);
+                wp.close();
+                c.drawPath(wp, p);
+            }
+            fillOval(c, x, y + s2 * 0.05f, s2 * 0.2f, s2 * 0.32f, col);
+            p.setColor(0xFFFF4D8D);
+            c.drawCircle(x - s2 * 0.07f, y - s2 * 0.12f, s2 * 0.035f, p);
+            c.drawCircle(x + s2 * 0.07f, y - s2 * 0.12f, s2 * 0.035f, p);
+        }
+        private void drawGoth(android.graphics.Canvas c, int w, int h, float t) {
+            // night sky
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            p.setShader(new android.graphics.LinearGradient(0, 0, 0, h, new int[]{0xFF0E0820, 0xFF2B1246, 0xFF160A24}, new float[]{0f, 0.55f, 1f}, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, p);
+            // moon
+            float mx = w * 0.5f, my = h * 0.27f, mr = w * 0.32f * (1f + 0.018f * (float) Math.sin(t * 0.9f));
+            p.setShader(new android.graphics.RadialGradient(mx, my, mr * 2.4f, 0x77C4B5FD, 0x00C4B5FD, android.graphics.Shader.TileMode.CLAMP));
+            c.drawCircle(mx, my, mr * 2.4f, p);
+            fillOval(c, mx, my, mr, mr, 0xFFEDE9FE);
+            fillOval(c, mx - mr * 0.32f, my - mr * 0.2f, mr * 0.17f, mr * 0.17f, 0x33A78BFA);
+            fillOval(c, mx + mr * 0.36f, my + mr * 0.3f, mr * 0.11f, mr * 0.11f, 0x33A78BFA);
+            fillOval(c, mx + mr * 0.15f, my - mr * 0.45f, mr * 0.08f, mr * 0.08f, 0x2AA78BFA);
+            // stars
+            for (int i = 0; i < fx.length; i++) {
+                float a = 0.5f + 0.5f * (float) Math.sin(t * 2f * fs[i] + fp[i]);
+                p.setShader(null); p.setColor(((int) (0x40 + 0xB0 * a) << 24) | 0xFFFFFF);
+                c.drawCircle(fx[i] * w, fy[i] * h * 0.7f, (0.9f + fs[i] * 0.8f) * dp, p);
+            }
+            // drifting clouds
+            for (int i = 0; i < 3; i++) {
+                float cx = ((t * 0.012f * (1f + i * 0.4f) + i * 0.37f) % 1.5f - 0.25f) * w;
+                fillOval(c, cx, h * (0.2f + i * 0.09f), w * 0.34f, h * 0.014f, 0x22B9A4F0);
+            }
+            // bats
+            for (int b = 0; b < 4; b++) {
+                float x = ((t * 0.045f * (1f + b * 0.25f) + b * 0.29f) % 1.3f - 0.15f) * w;
+                float y = h * (0.11f + 0.075f * b) + (float) Math.sin(t * 1.7f + b) * h * 0.018f;
+                bat(c, x, y, w * (0.045f + 0.008f * b), t * 9f + b * 1.7f, 0xFF0A0614);
+            }
+            // floating hearts + sparkles
+            for (int i = 0; i < 9; i++) {
+                float x = fx[i] * w + (float) Math.sin(t * fs[i] * 0.9f + fp[i]) * 0.05f * w;
+                float y = (1f - ((fy[i] + t * 0.035f * fs[i]) % 1f)) * h;
+                int al = (int) (0x70 + 0x60 * Math.sin(t * 2f * fs[i] + fp[i]));
+                heart(c, x, y, (2.5f + 3f * fs[i]) * dp, (al << 24) | (i % 2 == 0 ? 0xFF6FA8 : 0xC084FC));
+            }
+            for (int i = 9; i < 15; i++) {
+                float a = 0.5f + 0.5f * (float) Math.sin(t * 2.4f * fs[i] + fp[i]);
+                sparkle(c, fx[i] * w, fy[i] * h * 0.9f, (2f + 4f * a) * dp, ((int) (0x40 + 0xC0 * a) << 24) | 0xF5D0FE);
+            }
+
+            // ---- the girl ----
+            float R = w * 0.165f;
+            float bob = (float) Math.sin(t * 1.6f) * h * 0.007f;
+            float baseY = h * 0.83f + bob;
+            c.save();
+            c.translate(w * 0.5f, baseY);
+            c.rotate((float) Math.sin(t * 1.1f) * 1.6f);
+            int HAIR = 0xFF1A0F2E, HAIR2 = 0xFF3B1F66, SKIN = 0xFFFFE6EC, DRESS = 0xFF15102A, FRILL = 0xFF8B5CF6, PINK = 0xFFE11D74;
+            p.setShader(null);
+            // legs (striped stockings) + boots
+            for (int side = -1; side <= 1; side += 2) {
+                float lx = side * R * 0.3f;
+                fillOval(c, lx, -R * 0.5f, R * 0.13f, R * 0.5f, 0xFF120C20);
+                for (int k = 0; k < 4; k++) fillOval(c, lx, -R * (0.95f - k * 0.24f), R * 0.13f, R * 0.045f, 0xFF9333EA);
+                fillOval(c, lx + side * R * 0.03f, -R * 0.06f, R * 0.2f, R * 0.12f, 0xFF0B0714);
+                fillOval(c, lx + side * R * 0.03f, -R * 0.16f, R * 0.12f, R * 0.05f, 0xFFE11D74);
+            }
+            // skirt
+            android.graphics.Path sk = new android.graphics.Path();
+            sk.moveTo(-R * 0.5f, -R * 2.05f);
+            sk.lineTo(R * 0.5f, -R * 2.05f);
+            sk.lineTo(R * 1.05f, -R * 0.95f);
+            sk.lineTo(-R * 1.05f, -R * 0.95f);
+            sk.close();
+            p.setColor(DRESS); p.setStyle(android.graphics.Paint.Style.FILL); c.drawPath(sk, p);
+            float sway = (float) Math.sin(t * 2.2f) * R * 0.03f;
+            for (int k = 0; k < 7; k++) fillOval(c, -R * 0.9f + k * R * 0.3f + sway, -R * 0.95f, R * 0.17f, R * 0.13f, FRILL);
+            for (int k = 0; k < 6; k++) fillOval(c, -R * 0.75f + k * R * 0.3f - sway, -R * 1.05f, R * 0.15f, R * 0.07f, 0xFF1F1438);
+            // bodice + collar + bow
+            android.graphics.Path bd = new android.graphics.Path();
+            bd.moveTo(-R * 0.42f, -R * 2.55f); bd.lineTo(R * 0.42f, -R * 2.55f); bd.lineTo(R * 0.5f, -R * 2.0f); bd.lineTo(-R * 0.5f, -R * 2.0f); bd.close();
+            p.setColor(0xFF120D24); c.drawPath(bd, p);
+            android.graphics.Path col = new android.graphics.Path();
+            col.moveTo(-R * 0.3f, -R * 2.58f); col.lineTo(0, -R * 2.2f); col.lineTo(R * 0.3f, -R * 2.58f); col.close();
+            p.setColor(0xFFF8EFFF); c.drawPath(col, p);
+            heart(c, 0, -R * 2.18f, R * 0.14f, PINK);
+            // arms
+            p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            p.setStrokeWidth(R * 0.2f); p.setColor(0xFF120D24);
+            c.drawLine(-R * 0.45f, -R * 2.45f, -R * 0.78f, -R * 1.75f, p);
+            float wa = (float) Math.toRadians(52 + Math.sin(t * 5f) * 16);
+            float hx = R * 0.45f + (float) Math.cos(wa) * R * 0.85f, hy = -R * 2.45f - (float) Math.sin(wa) * R * 0.85f;
+            c.drawLine(R * 0.45f, -R * 2.45f, hx, hy, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            fillOval(c, -R * 0.8f, -R * 1.68f, R * 0.11f, R * 0.11f, SKIN);
+            fillOval(c, hx, hy, R * 0.12f, R * 0.12f, SKIN);
+            // head position
+            float hcy = -R * 3.4f;
+            // back hair
+            fillOval(c, 0, hcy + R * 0.1f, R * 1.22f, R * 1.38f, HAIR);
+            // twin tails
+            for (int side = -1; side <= 1; side += 2) {
+                float ax = side * R * 1.0f, ay = hcy - R * 0.3f;
+                c.save();
+                c.rotate(side * (14f + (float) Math.sin(t * 2.1f + side) * 7f), ax, ay);
+                fillOval(c, ax + side * R * 0.2f, ay + R * 1.05f, R * 0.36f, R * 1.25f, HAIR);
+                fillOval(c, ax + side * R * 0.2f, ay + R * 1.75f, R * 0.27f, R * 0.55f, HAIR2);
+                c.restore();
+            }
+            // neck + head
+            fillOval(c, 0, hcy + R * 0.95f, R * 0.2f, R * 0.25f, SKIN);
+            fillOval(c, 0, hcy, R, R * 0.95f, SKIN);
+            // blush
+            fillOval(c, -R * 0.58f, hcy + R * 0.3f, R * 0.2f, R * 0.11f, 0x77FF7AA8);
+            fillOval(c, R * 0.58f, hcy + R * 0.3f, R * 0.2f, R * 0.11f, 0x77FF7AA8);
+            // eyes
+            float bl = t % 3.7f;
+            float open = bl > 3.55f ? Math.min(1f, Math.max(0.08f, Math.abs((bl - 3.625f) / 0.075f))) : 1f;
+            for (int side = -1; side <= 1; side += 2) {
+                float ex = side * R * 0.4f, ey = hcy + R * 0.12f;
+                if (open > 0.3f) {
+                    fillOval(c, ex, ey, R * 0.24f, R * 0.3f * open, 0xFFFFFFFF);
+                    p.setShader(new android.graphics.RadialGradient(ex, ey, R * 0.3f, 0xFFD8B4FE, 0xFF6D28D9, android.graphics.Shader.TileMode.CLAMP));
+                    rf.set(ex - R * 0.2f, ey - R * 0.27f * open, ex + R * 0.2f, ey + R * 0.27f * open); c.drawOval(rf, p);
+                    p.setShader(null);
+                    fillOval(c, ex, ey + R * 0.02f, R * 0.1f, R * 0.14f * open, 0xFF1E1033);
+                    fillOval(c, ex - R * 0.07f, ey - R * 0.11f * open, R * 0.065f, R * 0.075f * open, 0xFFFFFFFF);
+                    fillOval(c, ex + R * 0.07f, ey + R * 0.1f * open, R * 0.03f, R * 0.03f * open, 0xCCFFFFFF);
+                }
+                p.setStyle(android.graphics.Paint.Style.STROKE); p.setColor(0xFF160B26); p.setStrokeWidth(R * 0.07f); p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                if (open > 0.3f) { rf.set(ex - R * 0.26f, ey - R * 0.32f * open, ex + R * 0.26f, ey + R * 0.32f * open); c.drawArc(rf, 195, 150, false, p); }
+                else { rf.set(ex - R * 0.22f, ey - R * 0.1f, ex + R * 0.22f, ey + R * 0.1f); c.drawArc(rf, 20, 140, false, p); }
+                c.drawLine(ex + side * R * 0.24f, ey - R * 0.06f * open, ex + side * R * 0.36f, ey - R * 0.16f, p);   // wing lash
+                p.setStyle(android.graphics.Paint.Style.FILL);
+            }
+            // mouth + tiny fang
+            p.setStyle(android.graphics.Paint.Style.STROKE); p.setColor(0xFF9D2B5E); p.setStrokeWidth(R * 0.05f);
+            android.graphics.Path mo = new android.graphics.Path();
+            float mo2 = 0.1f + 0.04f * (float) Math.sin(t * 3f);
+            mo.moveTo(-R * 0.14f, hcy + R * 0.6f); mo.quadTo(0, hcy + R * (0.6f + mo2 + 0.08f), R * 0.14f, hcy + R * 0.6f);
+            c.drawPath(mo, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            android.graphics.Path fg = new android.graphics.Path();
+            fg.moveTo(R * 0.07f, hcy + R * 0.62f); fg.lineTo(R * 0.13f, hcy + R * 0.62f); fg.lineTo(R * 0.1f, hcy + R * 0.72f); fg.close();
+            p.setColor(0xFFFFFFFF); c.drawPath(fg, p);
+            // bangs
+            fillOval(c, 0, hcy - R * 0.55f, R * 1.07f, R * 0.62f, HAIR);
+            for (int k = -3; k <= 3; k++) {
+                float bx = k * R * 0.29f, tip = R * 0.05f * (float) Math.sin(k * 1.7f + t * 1.5f);
+                c.save(); c.rotate(-k * 5f, bx, hcy - R * 0.7f);
+                fillOval(c, bx, hcy - R * 0.62f + tip, R * 0.17f, R * 0.46f, HAIR);
+                c.restore();
+            }
+            p.setStyle(android.graphics.Paint.Style.STROKE); p.setColor(0x66C084FC); p.setStrokeWidth(R * 0.06f); p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            rf.set(-R * 0.8f, hcy - R * 1.05f, R * 0.2f, hcy - R * 0.2f);
+            c.drawArc(rf, 200, 70, false, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            // hair bows + bat clip + choker
+            for (int side = -1; side <= 1; side += 2) {
+                float bx = side * R * 1.0f, by = hcy - R * 0.3f;
+                android.graphics.Path bw = new android.graphics.Path();
+                bw.moveTo(bx, by); bw.lineTo(bx + side * R * 0.32f, by - R * 0.2f); bw.lineTo(bx + side * R * 0.32f, by + R * 0.2f); bw.close();
+                bw.moveTo(bx, by); bw.lineTo(bx - side * R * 0.05f, by - R * 0.22f); bw.lineTo(bx - side * R * 0.05f, by + R * 0.22f); bw.close();
+                p.setColor(PINK); c.drawPath(bw, p);
+                fillOval(c, bx, by, R * 0.07f, R * 0.07f, 0xFFFFA6CF);
+            }
+            bat(c, -R * 0.62f, hcy - R * 0.9f, R * 0.26f, t * 6f, 0xFF0A0614);
+            fillOval(c, 0, hcy + R * 0.97f, R * 0.3f, R * 0.05f, 0xFF120C20);
+            heart(c, 0, hcy + R * 1.06f, R * 0.07f, PINK);
+            c.restore();
+
+            // low fog + vignette
+            p.setShader(new android.graphics.LinearGradient(0, h * 0.72f, 0, h, 0x00311B5E, 0xAA311B5E, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0, h * 0.72f, w, h, p);
+            p.setShader(new android.graphics.RadialGradient(w / 2f, h / 2f, Math.max(w, h) * 0.8f, 0x00000000, 0x77000000, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, p);
+            p.setShader(null);
+        }
         @Override protected void onDraw(android.graphics.Canvas c) {
             int w = getWidth(), h = getHeight();
             if (w == 0 || h == 0) return;
             float t = (System.currentTimeMillis() - t0) / 1000f;
+            if (mode == 4) { drawGoth(c, w, h, t); if (!paused) postInvalidateDelayed(33); return; }
             if ((mode == 0 || mode == 3) && bmp != null) {
                 float sc = Math.max(w / (float) bmp.getWidth(), h / (float) bmp.getHeight()) * (1.10f + 0.05f * (float) Math.sin(t * 0.25f));
                 m.reset();
@@ -984,6 +1196,7 @@ public final class PhoneOverlay {
             nlp.topMargin = px(3);
             tile.addView(nm, nlp);
             if (a.link.startsWith("call:")) { letter.setText("\u260E"); letter.setTextSize(24); }
+            else if (a.link.startsWith("gothic:")) { letter.setText("\uD83E\uDD87"); letter.setTextSize(24); }
             else if (a.link.startsWith("imagine:")) { letter.setText("\u2728"); letter.setTextSize(24); }
             else if (a.link.startsWith("music:")) { letter.setText("\u266B"); letter.setTextSize(24); }
             else if (a.link.startsWith("store:")) { letter.setText("\u2B07"); letter.setTextSize(24); }
@@ -1026,6 +1239,7 @@ public final class PhoneOverlay {
         if (a.link.startsWith("app:")) { launchPackage(a.link.substring(4).trim(), a.name); return; }
         if (a.link.startsWith("call:")) { openCall(); return; }
         if (a.link.startsWith("imagine:")) { openImagine(); return; }
+        if (a.link.startsWith("gothic:")) { openGothic(); return; }
         if (a.link.startsWith("music:")) { openMusic(); return; }
         if (a.link.startsWith("store:")) { openStore(); return; }
         openUrl(a.link, a.desktop);
@@ -1401,7 +1615,7 @@ public final class PhoneOverlay {
     private static void applyMedia() {
         if (web == null) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-store.app")) return;
+        if (u == null || !u.startsWith("http") || u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-store.app")) return;
         try {
             if (mediaJs == null) { File f = new File(dataDir, "phone_media.js"); if (f.exists()) mediaJs = readAll(f); }
             if (mediaJs != null) web.evaluateJavascript(mediaJs, null);
@@ -1419,6 +1633,19 @@ public final class PhoneOverlay {
             urlBox.setText("");
             web.loadDataWithBaseURL("https://levi-imagine.app/", readAll(f), "text/html", "UTF-8", "https://levi-imagine.app/");
         } catch (Throwable t) { toast("Imagine error: " + t); }
+    }
+
+    private static void openGothic() {
+        try {
+            File f = new File(dataDir, "phone_gothic.html");
+            if (!f.exists()) { toast("Raven page missing"); return; }
+            showWeb(true);
+            applyUa(false);
+            if (zoomBox != null) zoomBox.setVisibility(View.GONE);
+            titleTv.setText("Raven AI");
+            urlBox.setText("");
+            web.loadDataWithBaseURL("https://levi-gothic.app/", readAll(f), "text/html", "UTF-8", "https://levi-gothic.app/");
+        } catch (Throwable t) { toast("Raven error: " + t); }
     }
 
     private static void openMusic() {
@@ -1636,7 +1863,7 @@ public final class PhoneOverlay {
     private static void applyVw() {
         if (web == null) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-store.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){window.__lpvw=" + vw + ";function f(){var m=document.querySelector('meta[name=viewport]');"
                 + "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
                 + "var c='width='+window.__lpvw+',initial-scale=1,user-scalable=yes';if(m.getAttribute('content')!==c)m.setAttribute('content',c);}"

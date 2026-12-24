@@ -25,6 +25,7 @@ details{margin-top:10px;color:#9aa0c8;font-size:11px}
 <textarea id="p" placeholder="What do you want to see?"></textarea>
 <label>Style</label><div class="ch" id="sty"></div>
 <label>Size</label><div class="ch" id="siz"></div>
+<label>Speed</label><div class="ch" id="mod"></div>
 <button id="go">Make picture</button>
 <div id="st">Type what you want to see, then tap Make picture.</div>
 <img id="img" alt="">
@@ -33,34 +34,43 @@ details{margin-top:10px;color:#9aa0c8;font-size:11px}
 </div>
 <script>
 var STY=[["Anime","anime style, vibrant, detailed, masterpiece"],["Realistic photo","ultra realistic photo, natural light, sharp focus"],["Pixel art","pixel art, 16-bit, retro game sprite"],["Minecraft blocky","minecraft style, blocky voxel world, cubes"],["Fantasy painting","fantasy digital painting, epic, dramatic light"],["Cute chibi","cute chibi kawaii illustration, pastel colors"],["Plain",""]];
-var SIZ=[["Square",640,640],["Wide",768,432],["Tall",448,768]];
+var SIZ=[["Square",512,512],["Wide",640,360],["Tall",384,640]];
+var MOD=[["Fast","turbo"],["Quality","flux"]];var md=0,ctl=null,tk=null,t0=0;
 var st=0,sz=0,busy=0,cur='';
 function $(i){return document.getElementById(i)}
-try{var s=JSON.parse(localStorage.getItem('imag')||'{}');st=s.st|0;sz=s.sz|0;$('k').value=s.k||'';$('p').value=s.p||''}catch(e){}
-function save(){try{localStorage.setItem('imag',JSON.stringify({st:st,sz:sz,k:$('k').value,p:$('p').value}))}catch(e){}}
+try{var s=JSON.parse(localStorage.getItem('imag')||'{}');st=s.st|0;sz=s.sz|0;md=s.md|0;$('k').value=s.k||'';$('p').value=s.p||''}catch(e){}
+function save(){try{localStorage.setItem('imag',JSON.stringify({st:st,sz:sz,md:md,k:$('k').value,p:$('p').value}))}catch(e){}}
 function chips(id,arr,get,set){var el=$(id);el.innerHTML='';arr.forEach(function(a,i){var b=document.createElement('span');b.textContent=a[0];b.className=get()===i?'on':'';b.onclick=function(){set(i);save();chips(id,arr,get,set)};el.appendChild(b)})}
-chips('sty',STY,function(){return st},function(i){st=i});chips('siz',SIZ,function(){return sz},function(i){sz=i});
+chips('sty',STY,function(){return st},function(i){st=i});chips('siz',SIZ,function(){return sz},function(i){sz=i});chips('mod',MOD,function(){return md},function(i){md=i});
 $('p').oninput=save;$('k').oninput=save;
 function msg(m){$('st').textContent=m}
 $('go').onclick=function(){
-  if(busy)return;var p=$('p').value.trim();
+  var p=$('p').value.trim();
   if(!p){msg('Type a prompt first.');return}
-  busy=1;$('go').disabled=true;msg('Painting your picture... (10-40 sec)');
+  if(ctl){try{ctl.abort()}catch(e){}}
+  if(tk)clearInterval(tk);
+  var my=ctl=new AbortController();
+  $('img').style.display='none';$('ex').style.display='none';
+  busy=1;$('go').textContent='Cancel & restart';
   var full=p+(STY[st][1]?', '+STY[st][1]:''),key=$('k').value.trim();
-  var q='?width='+SIZ[sz][1]+'&height='+SIZ[sz][2]+'&nologo=true&seed='+Math.floor(Math.random()*1000000);
-  var url,h={};
-  if(key){url='https://gen.pollinations.ai/image/'+encodeURIComponent(full)+q;h.Authorization='Bearer '+key}
-  else url='https://image.pollinations.ai/prompt/'+encodeURIComponent(full)+q;
-  function done(ok,m){busy=0;$('go').disabled=false;msg(ok?'Done! Tap Make picture again for a new one.':m)}
-  function showUrl(u,ok){var im=$('img');im.onload=function(){im.style.display='block';$('ex').style.display='flex';cur=url;done(true)};im.onerror=function(){done(false,'Got a reply, but it was not a picture. Try again.')};im.src=u}
-  fetch(url,{headers:h}).then(function(r){
-    if(r.status===429){done(false,'Too many requests. Wait ~20 seconds and try again.');return}
-    if(r.status===401||r.status===403){done(false,'The free service asked for a key (error '+r.status+'). Get a free key at auth.pollinations.ai and paste it below.');return}
-    if(!r.ok){done(false,'Server error '+r.status+'. Try again in a bit.');return}
-    return r.blob().then(function(b){showUrl(URL.createObjectURL(b))})
-  }).catch(function(){
-    if(!key)showUrl(url);else done(false,'Network error. Check your internet.')
-  });
+  t0=Date.now();tk=setInterval(function(){msg('Painting... '+Math.round((Date.now()-t0)/1000)+'s')},500);
+  function finish(ok,m){if(my!==ctl)return;clearInterval(tk);busy=0;ctl=null;$('go').textContent='Make picture';msg(ok?'Done in '+Math.round((Date.now()-t0)/1000)+'s! Tap again for a new one.':m)}
+  function attempt(model,n){
+    var q='?width='+SIZ[sz][1]+'&height='+SIZ[sz][2]+'&model='+model+'&nologo=true&private=true&nofeed=true&seed='+Math.floor(Math.random()*1000000);
+    var url,h={};
+    if(key){url='https://gen.pollinations.ai/image/'+encodeURIComponent(full)+q;h.Authorization='Bearer '+key}
+    else url='https://image.pollinations.ai/prompt/'+encodeURIComponent(full)+q;
+    var to=setTimeout(function(){if(my!==ctl)return;try{my.abort()}catch(e){}ctl=my=new AbortController();if(n<2){msg('Slow server, retrying...');attempt('turbo',n+1)}else finish(false,'Server is too slow right now. Try again in a minute.')},n===0?30000:25000);
+    var sig=my.signal;
+    fetch(url,{headers:h,signal:sig}).then(function(r){
+      clearTimeout(to);if(my!==ctl)return;
+      if(r.status===429){finish(false,'Too many requests. Wait ~15 seconds and try again.');return}
+      if(r.status===401||r.status===403){finish(false,'The free service asked for a key (error '+r.status+'). Get one at auth.pollinations.ai and paste it below.');return}
+      if(!r.ok){finish(false,'Server error '+r.status+'. Try again in a bit.');return}
+      return r.blob().then(function(b){if(my!==ctl)return;var im=$('img');im.onload=function(){im.style.display='block';$('ex').style.display='flex';cur=url;finish(true)};im.onerror=function(){finish(false,'Got a reply, but it was not a picture. Try again.')};im.src=URL.createObjectURL(b)})
+    }).catch(function(e){clearTimeout(to);if(my!==ctl||(e&&e.name==='AbortError'))return;finish(false,'Network error. Check your internet.')});
+  }
+  attempt(MOD[md][1],0);
 };
 $('yt').onclick=function(){location.href='https://m.youtube.com/results?search_query='+encodeURIComponent($('p').value.trim()||'minecraft')};
 $('op').onclick=function(){if(cur)location.href=cur};
