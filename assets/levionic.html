@@ -1,0 +1,252 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Levionic</title>
+<script src="https://cdn.jsdelivr.net/npm/skinview3d@3/bundles/skinview3d.bundle.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--bg:#0b1220;--card:#131c30;--line:#22304d;--ac:#22d3ee;--ac2:#6366f1;--tx:#e6edf9;--mu:#8a98b8}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.35 system-ui,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100%}
+#top{display:flex;align-items:center;gap:9px;padding:8px 12px;background:linear-gradient(90deg,#0f1a33,#101a2e);border-bottom:1px solid var(--line)}
+#top svg{width:30px;height:30px}
+#top b{font-size:16px;letter-spacing:.5px}
+#top small{display:block;color:var(--mu);font-size:10px;margin-top:-1px}
+#st{margin-left:auto;font-size:11px;color:var(--ac);max-width:48%;text-align:right}
+#pages{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px}
+.pg{display:none}.pg.on{display:block}
+nav{display:flex;border-top:1px solid var(--line);background:#0e1628}
+nav div{flex:1;text-align:center;padding:8px 0 7px;color:var(--mu);font-size:11px}
+nav div i{display:block;font-style:normal;font-size:17px}
+nav div.on{color:var(--ac);background:rgba(34,211,238,.07)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:10px}
+.card h3{margin:0 0 8px;font-size:12px;color:var(--ac);letter-spacing:.4px;text-transform:uppercase}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=text]{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:#0d1527;color:var(--tx);font:14px system-ui;outline:none}
+button{border:0;border-radius:10px;padding:9px 12px;font:600 12px system-ui;color:var(--tx);background:#1d2a47}
+button.p{background:linear-gradient(90deg,var(--ac2),var(--ac));color:#04121e}
+button.d{background:#3b1d2a;color:#fda4af}
+button:active{transform:scale(.96)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips span{padding:6px 10px;border-radius:12px;background:#1a2542;color:var(--mu);font-size:12px}
+.chips span.on{background:var(--ac);color:#04121e;font-weight:700}
+#pv{display:flex;gap:10px}
+#v3{width:118px;height:150px;border-radius:12px;background:radial-gradient(#1c2a4a,#0d1527)}
+#v2{width:118px;height:150px;border-radius:12px;background:radial-gradient(#1c2a4a,#0d1527);display:none;image-rendering:pixelated}
+#pvr{flex:1;display:flex;flex-direction:column;gap:7px;min-width:0}
+#edw{overflow:auto;border-radius:10px;border:1px solid var(--line);background:#070c17;max-height:340px;-webkit-overflow-scrolling:touch}
+#dv{display:block;touch-action:none;image-rendering:pixelated}
+.tools{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}
+.tools button.on{background:var(--ac);color:#04121e}
+.sw{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.sw i{width:22px;height:22px;border-radius:6px;border:1px solid #0006}
+.sl{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:var(--mu)}
+.sl input{flex:1}
+#cur{width:34px;height:34px;border-radius:9px;border:2px solid #fff3}
+.bld{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.bld label{font-size:11px;color:var(--mu);display:flex;align-items:center;justify-content:space-between;gap:6px}
+.bld input[type=text]{width:76px;padding:6px 8px;font-size:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sk{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;text-align:center}
+.sk canvas{width:72px;height:72px;image-rendering:pixelated;background:#0d1527;border-radius:10px}
+.sk div.n{font-weight:700;margin:5px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk .row{justify-content:center}
+.site{display:flex;align-items:center;gap:10px;padding:10px;margin-bottom:8px;background:#0f1830;border:1px solid var(--line);border-radius:12px}
+.site b{display:block}.site small{color:var(--mu)}
+.site .ic{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}
+.note{color:var(--mu);font-size:11px;margin:6px 2px}
+#toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);background:#10203dee;border:1px solid var(--ac);padding:8px 14px;border-radius:14px;font-size:12px;display:none;max-width:90%;text-align:center;z-index:9}
+</style></head><body><div id="app">
+<div id="top"><svg viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><path d="M20 14h10v28h14v10H20z" fill="#fff"/><rect x="38" y="14" width="8" height="8" rx="2" fill="#fff" opacity=".7"/></svg>
+<div><b>Levionic</b><small>Skin builder &amp; importer</small></div><div id="st"></div></div>
+<div id="pages">
+
+<div class="pg on" id="p0">
+ <div class="card"><div id="pv"><canvas id="v3" width="236" height="300"></canvas><canvas id="v2" width="118" height="150"></canvas>
+  <div id="pvr"><input type="text" id="nm" placeholder="Skin name" maxlength="24">
+   <div class="chips" id="mdl"></div>
+   <button class="p" id="sv">Save to game</button>
+   <button id="dl">Save PNG to Downloads</button></div></div></div>
+ <div class="card"><h3>Quick builder</h3>
+  <div class="bld" id="bld"></div>
+  <div class="note" style="margin-top:8px">Hair</div><div class="chips" id="hr"></div>
+  <div class="note">Sleeves</div><div class="chips" id="sv2"></div>
+  <div class="row" style="margin-top:9px"><button class="p" id="bb">Build skin</button><button id="bw">Randomize</button></div></div>
+ <div class="card"><h3>Pixel editor</h3>
+  <div class="chips" id="vw"></div>
+  <div class="tools" id="tl"></div>
+  <div id="edw"><canvas id="dv"></canvas></div>
+  <div class="sw" id="sw"></div>
+  <div class="row" style="margin-top:8px"><div id="cur"></div><input type="text" id="hx" style="width:96px" value="#ff4d4d"><button id="un">Undo</button><button id="re">Redo</button><button class="d" id="cl">Clear</button></div>
+  <div class="sl">R<input type="range" id="cr" min="0" max="255"></div><div class="sl">G<input type="range" id="cg" min="0" max="255"></div><div class="sl">B<input type="range" id="cb" min="0" max="255"></div>
+  <div class="note">Zoom</div><div class="chips" id="zm"></div></div>
+</div>
+
+<div class="pg" id="p1"><div class="card"><div class="row"><b id="lc">0 skins</b><button style="margin-left:auto" id="ex">Export .mcpack</button></div><div class="note" id="lp"></div></div><div class="grid" id="lib"></div></div>
+
+<div class="pg" id="p2">
+ <div class="card"><h3>Java username</h3><div class="row"><input type="text" id="un2" placeholder="Player name (e.g. Technoblade)" style="flex:1"><button class="p" id="gn">Get</button></div></div>
+ <div class="card"><h3>Paste a link</h3><div class="row"><input type="text" id="ur" placeholder=".png / .mcpack / .zip link" style="flex:1"><button class="p" id="gu">Import</button></div></div>
+ <div class="card"><h3>Skin sites</h3>
+  <div id="sites"></div>
+  <div class="note">Open a site, tap its download button. When a <b>.png</b>, <b>.mcpack</b>, <b>.mcaddon</b> or <b>.zip</b> skin finishes downloading it is imported into Levionic automatically. Tap <b>H</b> to come back here.</div></div>
+</div>
+
+<div class="pg" id="p3">
+ <div class="card"><h3>How it works</h3><div class="note" style="font-size:12px;line-height:1.5">
+ 1. Build or import skins. They live in the <b>Levionic Skins</b> pack.<br>
+ 2. Tap <b>Save to game</b>. The pack is written into the game's skin_packs folder.<br>
+ 3. Restart Minecraft once. Then open <b>Dressing Room &rarr; Owned &rarr; Levionic Skins</b>.</div></div>
+ <div class="card"><h3>Status</h3><div class="note" id="inf" style="font-size:12px;white-space:pre-wrap"></div></div>
+ <div class="card"><div class="note">Levionic &middot; made by Prince4youuu</div></div>
+</div>
+</div>
+<nav id="nv"><div class="on"><i>&#9998;</i>Create</div><div><i>&#128218;</i>Library</div><div><i>&#127760;</i>Get skins</div><div><i>&#9432;</i>Info</div></nav>
+<div id="toast"></div></div>
+<script>
+function $(i){return document.getElementById(i)}
+var N=window.LeviPhone,sk=document.createElement('canvas');sk.width=sk.height=64;var sx=sk.getContext('2d');
+var dv=$('dv'),dx=dv.getContext('2d'),slim=false,curId='',tool=0,col=[255,77,77],zoom=1,view=0,undo=[],redo=[],viewer=null,lib=[];
+var VIEWS=[["Full",0,0,64,64],["Head",0,0,64,16],["Body & limbs",0,16,64,48]];
+var TOOLS=["Pencil","Eraser","Fill","Picker","Pan"];
+function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(function(){t.style.display='none'},2800)}
+function chips(id,arr,get,set){var el=$(id);el.innerHTML='';arr.forEach(function(a,i){var b=document.createElement('span');b.textContent=Array.isArray(a)?a[0]:a;b.className=get()===i?'on':'';b.onclick=function(){set(i);chips(id,arr,get,set)};el.appendChild(b)})}
+/* tabs */
+[].forEach.call($('nv').children,function(d,i){d.onclick=function(){[].forEach.call($('nv').children,function(x,j){x.className=i===j?'on':''});for(var k=0;k<4;k++)$('p'+k).className='pg'+(k===i?' on':'');if(i===1)loadLib();if(i===3)info()}});
+/* ---------- skin data helpers ---------- */
+function hex(c){return '#'+c.map(function(v){return ('0'+v.toString(16)).slice(-2)}).join('')}
+function parse(h){h=h.replace('#','');if(h.length===3)h=h.replace(/./g,'$&$&');var n=parseInt(h,16);if(isNaN(n)||h.length!==6)return null;return [n>>16&255,n>>8&255,n&255]}
+function shade(c,p){return c.map(function(v){return Math.max(0,Math.min(255,Math.round(v+(p>0?(255-v)*p:v*p))))})}
+function rect(x,y,w,h,c){sx.fillStyle='rgb('+c.join(',')+')';sx.fillRect(x,y,w,h)}
+function px(x,y,c){rect(x,y,1,1,c)}
+function box(ox,oy,w,h,d,o,split){ // o: {top,up,low,bot}
+  rect(ox+d,oy,w,d,o.top);rect(ox+d+w,oy,w,d,shade(o.bot,-.12));
+  var faces=[[ox,d],[ox+d,w],[ox+d+w,d],[ox+2*d+w,w]],sh=[-.1,0,-.1,-.05];
+  faces.forEach(function(f,i){rect(f[0],oy+d,f[1],split,shade(o.up,sh[i]));if(h-split>0)rect(f[0],oy+d+split,f[1],h-split,shade(o.low,sh[i]))})}
+/* ---------- quick builder ---------- */
+var B={skin:'#f2c4a0',hair:'#3b2412',eyes:'#3b82f6',shirt:'#2563eb',pants:'#1e293b',shoes:'#111827'},BN=[["Skin","skin"],["Hair","hair"],["Eyes","eyes"],["Shirt","shirt"],["Pants","pants"],["Shoes","shoes"]];
+var hairS=0,slvS=0;
+try{var sv=JSON.parse(localStorage.getItem('lvB')||'null');if(sv){B=sv.B||B;hairS=sv.h|0;slvS=sv.s|0}}catch(e){}
+BN.forEach(function(a){var l=document.createElement('label');l.textContent=a[0];var i=document.createElement('input');i.type='text';i.value=B[a[1]];i.maxLength=7;i.oninput=function(){var c=parse(i.value);if(c){B[a[1]]=hex(c);i.style.borderColor=B[a[1]]}};i.style.borderColor=B[a[1]];i.id='b_'+a[1];l.appendChild(i);$('bld').appendChild(l)});
+chips('hr',["Short","Long","Messy","Bald"],function(){return hairS},function(i){hairS=i});
+chips('sv2',["Short","Long"],function(){return slvS},function(i){slvS=i});
+function build(){
+  snap();sx.clearRect(0,0,64,64);
+  var S=parse(B.skin),H=parse(B.hair),E=parse(B.eyes),T=parse(B.shirt),P=parse(B.pants),O=parse(B.shoes);
+  box(0,0,8,8,8,{top:shade(S,.05),up:S,low:S,bot:shade(S,-.1)},8);
+  if(hairS<3){rect(8,0,8,8,H);rect(8,8,8,2,H);rect(0,8,8,2,H);rect(16,8,8,2,H);rect(24,8,8,hairS===1?8:4,H);
+    if(hairS===1){rect(0,8,2,8,H);rect(6,8,2,8,H);rect(16,8,2,8,H);rect(22,8,2,8,H);rect(8,8,1,5,H);rect(15,8,1,5,H)}
+    if(hairS===2){px(9,10,H);px(12,10,H);px(14,10,H);px(10,11,H);px(13,11,H);px(8,11,H)}}
+  px(9,12,[255,255,255]);px(10,12,E);px(13,12,E);px(14,12,[255,255,255]);
+  if(hairS<3){rect(9,11,2,1,shade(H,-.1));rect(13,11,2,1,shade(H,-.1))}else{rect(9,11,2,1,shade(S,-.25));rect(13,11,2,1,shade(S,-.25))}
+  rect(11,13,2,1,shade(S,-.12));rect(11,14,2,1,[184,111,90]);
+  box(16,16,8,12,4,{top:shade(T,.08),up:T,low:T,bot:shade(T,-.2)},12);
+  var sl=slvS?12:4;
+  box(40,16,4,12,4,{top:shade(T,.08),up:T,low:S,bot:S},sl);box(32,48,4,12,4,{top:shade(T,.08),up:T,low:S,bot:S},sl);
+  if(slvS){rect(44,20,4,0,T)}
+  box(0,16,4,12,4,{top:shade(P,.08),up:P,low:O,bot:shade(O,-.2)},10);box(16,48,4,12,4,{top:shade(P,.08),up:P,low:O,bot:shade(O,-.2)},10);
+  refresh();toast('Built! Fine-tune it in the pixel editor below.')}
+$('bb').onclick=function(){build();save()};
+function rnd(a){return a[Math.floor(Math.random()*a.length)]}
+$('bw').onclick=function(){
+  B.skin=rnd(['#f8d4b8','#f2c4a0','#e0a878','#c68642','#8d5524','#5c3a21']);B.hair=rnd(['#1a1a1a','#3b2412','#7a4b1e','#d4a017','#e11d74','#7c3aed','#e5e7eb','#c2410c']);
+  B.eyes=rnd(['#3b82f6','#16a34a','#7c3aed','#92400e','#111827','#e11d74']);B.shirt=rnd(['#2563eb','#dc2626','#16a34a','#f59e0b','#111827','#7c3aed','#ec4899','#0891b2']);
+  B.pants=rnd(['#1e293b','#374151','#1d4ed8','#3f3f46','#14532d','#581c87']);B.shoes=rnd(['#111827','#fafafa','#7f1d1d','#422006']);
+  hairS=Math.floor(Math.random()*4);slvS=Math.floor(Math.random()*2);
+  BN.forEach(function(a){var i=$('b_'+a[1]);i.value=B[a[1]];i.style.borderColor=B[a[1]]});
+  chips('hr',["Short","Long","Messy","Bald"],function(){return hairS},function(i){hairS=i});chips('sv2',["Short","Long"],function(){return slvS},function(i){slvS=i});
+  build();save()};
+function save(){try{localStorage.setItem('lvB',JSON.stringify({B:B,h:hairS,s:slvS}))}catch(e){}}
+/* ---------- editor ---------- */
+chips('vw',VIEWS,function(){return view},function(i){view=i;layout()});
+chips('zm',["1x","2x","3x"],function(){return zoom-1},function(i){zoom=i+1;layout()});
+chips('mdl',["Classic (4px arms)","Slim (3px arms)"],function(){return slim?1:0},function(i){slim=i===1;pvUpdate()});
+function tools(){var t=$('tl');t.innerHTML='';TOOLS.forEach(function(n,i){var b=document.createElement('button');b.textContent=n;b.className=tool===i?'on':'';b.onclick=function(){tool=i;tools()};t.appendChild(b)})}tools();
+var PAL=['#000000','#3f3f46','#a1a1aa','#ffffff','#7f1d1d','#dc2626','#f97316','#facc15','#16a34a','#065f46','#06b6d4','#2563eb','#1e3a8a','#7c3aed','#db2777','#f2c4a0','#c68642','#8d5524','#3b2412','#fda4af','#bef264','#67e8f9','#c4b5fd','#fde68a'];
+PAL.forEach(function(h){var i=document.createElement('i');i.style.background=h;i.onclick=function(){setCol(parse(h))};$('sw').appendChild(i)});
+function setCol(c){col=c;$('cur').style.background=hex(c);$('hx').value=hex(c);$('cr').value=c[0];$('cg').value=c[1];$('cb').value=c[2]}
+$('hx').oninput=function(){var c=parse($('hx').value);if(c)setCol(c)};
+['cr','cg','cb'].forEach(function(id,i){$(id).oninput=function(){col[i]=+$(id).value;setCol(col.slice())}});setCol(col);
+var cell=8;
+function layout(){var v=VIEWS[view],w=$('edw').clientWidth||300;cell=Math.max(2,Math.floor(w/v[3]))*zoom;dv.width=v[3]*cell;dv.height=v[4]*cell;draw()}
+function draw(){var v=VIEWS[view];dx.imageSmoothingEnabled=false;
+  for(var y=0;y<v[4];y++)for(var x=0;x<v[3];x++){dx.fillStyle=((x+y)&1)?'#1a2238':'#141b2e';dx.fillRect(x*cell,y*cell,cell,cell)}
+  dx.drawImage(sk,v[1],v[2],v[3],v[4],0,0,v[3]*cell,v[4]*cell);
+  if(cell>=7){dx.strokeStyle='rgba(255,255,255,.08)';dx.lineWidth=1;dx.beginPath();for(var i=0;i<=v[3];i++){dx.moveTo(i*cell+.5,0);dx.lineTo(i*cell+.5,dv.height)}for(var j=0;j<=v[4];j++){dx.moveTo(0,j*cell+.5);dx.lineTo(dv.width,j*cell+.5)}dx.stroke()}}
+function snap(){try{undo.push(sx.getImageData(0,0,64,64));if(undo.length>40)undo.shift();redo=[]}catch(e){}}
+$('un').onclick=function(){if(!undo.length)return;redo.push(sx.getImageData(0,0,64,64));sx.putImageData(undo.pop(),0,0);refresh()};
+$('re').onclick=function(){if(!redo.length)return;undo.push(sx.getImageData(0,0,64,64));sx.putImageData(redo.pop(),0,0);refresh()};
+$('cl').onclick=function(){snap();sx.clearRect(0,0,64,64);refresh()};
+function pos(e){var r=dv.getBoundingClientRect(),v=VIEWS[view];return [v[1]+Math.floor((e.clientX-r.left)/cell),v[2]+Math.floor((e.clientY-r.top)/cell)]}
+function put(x,y){if(x<0||y<0||x>63||y>63)return;if(tool===1)sx.clearRect(x,y,1,1);else{sx.fillStyle='rgb('+col.join(',')+')';sx.clearRect(x,y,1,1);sx.fillRect(x,y,1,1)}}
+function flood(x,y){var id=sx.getImageData(0,0,64,64),d=id.data;function g(a,b){var i=(b*64+a)*4;return [d[i],d[i+1],d[i+2],d[i+3]]}
+  var t=g(x,y),n=tool===1?[0,0,0,0]:[col[0],col[1],col[2],255];if(t.join()===n.join())return;var q=[[x,y]];
+  while(q.length){var p=q.pop(),a=p[0],b=p[1];if(a<0||b<0||a>63||b>63)continue;var c=g(a,b);if(c.join()!==t.join())continue;var i=(b*64+a)*4;d[i]=n[0];d[i+1]=n[1];d[i+2]=n[2];d[i+3]=n[3];q.push([a+1,b],[a-1,b],[a,b+1],[a,b-1])}
+  sx.putImageData(id,0,0)}
+var down=false,last=null,pan=null;
+dv.addEventListener('pointerdown',function(e){e.preventDefault();dv.setPointerCapture(e.pointerId);down=true;var p=pos(e);
+  if(tool===4){pan={x:e.clientX,y:e.clientY,l:$('edw').scrollLeft,t:$('edw').scrollTop};return}
+  if(tool===3){var d=sx.getImageData(p[0],p[1],1,1).data;if(d[3])setCol([d[0],d[1],d[2]]);tool=0;tools();down=false;return}
+  snap();if(tool===2){flood(p[0],p[1]);refresh();down=false;return}put(p[0],p[1]);last=p;refresh(true)});
+dv.addEventListener('pointermove',function(e){if(!down)return;e.preventDefault();
+  if(pan){$('edw').scrollLeft=pan.l-(e.clientX-pan.x);$('edw').scrollTop=pan.t-(e.clientY-pan.y);return}
+  var p=pos(e);if(last&&(p[0]!==last[0]||p[1]!==last[1])){var n=Math.max(Math.abs(p[0]-last[0]),Math.abs(p[1]-last[1]));for(var i=1;i<=n;i++)put(Math.round(last[0]+(p[0]-last[0])*i/n),Math.round(last[1]+(p[1]-last[1])*i/n));last=p;refresh(true)}});
+function up(){if(down&&!pan)refresh();down=false;pan=null;last=null}
+dv.addEventListener('pointerup',up);dv.addEventListener('pointercancel',up);
+/* ---------- preview ---------- */
+var pt=0;function refresh(soft){draw();clearTimeout(pt);pt=setTimeout(pvUpdate,soft?350:30);saveDraft()}
+function front(c,img,s,ox,oy,sl){ // draw a body from the front
+  function d(sxp,syp,w,h,x,y){c.drawImage(img,sxp,syp,w,h,ox+x*s,oy+y*s,w*s,h*s)}
+  var aw=sl?3:4;
+  d(4,20,4,12,4,20);d(4,36,4,12,4,20);d(20,52,4,12,8,20);d(4,52,4,12,8,20);
+  d(20,20,8,12,4,8);d(20,36,8,12,4,8);
+  d(44,20,aw,12,4-aw,8);d(44,36,aw,12,4-aw,8);d(36,52,aw,12,12,8);d(52,52,aw,12,12,8);
+  d(8,8,8,8,4,0);d(40,8,8,8,4,0)}
+function pvUpdate(){
+  var url=sk.toDataURL();
+  if(window.skinview3d){try{if(!viewer){viewer=new skinview3d.SkinViewer({canvas:$('v3'),width:118,height:150});viewer.zoom=.85;viewer.fov=40;viewer.autoRotate=true;viewer.autoRotateSpeed=.7;viewer.animation=new skinview3d.IdleAnimation();try{viewer.controls.enableZoom=false;viewer.controls.enablePan=false}catch(e){}}
+    viewer.loadSkin(url,{model:slim?'slim':'default'});$('v3').style.display='block';$('v2').style.display='none';return}catch(e){}}
+  var c=$('v2').getContext('2d');c.imageSmoothingEnabled=false;c.clearRect(0,0,118,150);front(c,sk,6,118/2-24,12,slim);$('v3').style.display='none';$('v2').style.display='block'}
+function saveDraft(){try{localStorage.setItem('lvD',sk.toDataURL());localStorage.setItem('lvM',slim?'1':'0');localStorage.setItem('lvN',$('nm').value)}catch(e){}}
+$('nm').oninput=saveDraft;
+function loadImg(url,cb){var im=new Image();im.onload=function(){snap();sx.clearRect(0,0,64,64);if(im.width===64&&im.height===32){sx.drawImage(im,0,0);sx.drawImage(sk,0,16,16,16,16,48,16,16);sx.drawImage(sk,40,16,16,16,32,48,16,16)}else sx.drawImage(im,0,0,64,64);cb&&cb()};im.src=url}
+try{var dd=localStorage.getItem('lvD');if(dd){slim=localStorage.getItem('lvM')==='1';$('nm').value=localStorage.getItem('lvN')||'';loadImg(dd,function(){layout();pvUpdate()})}else{build();$('nm').value='My skin'}}catch(e){build()}
+chips('mdl',["Classic (4px arms)","Slim (3px arms)"],function(){return slim?1:0},function(i){slim=i===1;pvUpdate();saveDraft()});
+/* ---------- native bridge ---------- */
+function call(f){try{return N&&N[f]?N[f].apply(N,[].slice.call(arguments,1)):null}catch(e){return null}}
+$('sv').onclick=function(){
+  var nm=$('nm').value.trim()||'My skin';
+  if(!N){toast('Open this inside LeviLauncher');return}
+  var r=call('lvSave',curId,nm,slim,sk.toDataURL().split(',')[1]);
+  try{r=JSON.parse(r)}catch(e){r={ok:false,msg:'No answer from game'}}
+  if(r.ok){curId=r.id;toast('Saved! Restart Minecraft, then Dressing Room > Owned > Levionic Skins')}else toast(r.msg||'Could not save');
+  status()};
+$('dl').onclick=function(){var r=call('lvDownload',$('nm').value.trim()||'skin',sk.toDataURL().split(',')[1]);toast(r||'Saved to Downloads/Levionic')};
+/* ---------- library ---------- */
+function loadLib(){var r=call('lvList');try{lib=JSON.parse(r||'[]')}catch(e){lib=[]}renderLib()}
+function renderLib(){var g=$('lib');g.innerHTML='';$('lc').textContent=lib.length+' skin'+(lib.length===1?'':'s');
+  if(!lib.length){g.innerHTML='<div class="note" style="grid-column:1/3;text-align:center;padding:20px">Nothing here yet. Build a skin, or grab some from the Get skins tab.</div>';return}
+  lib.forEach(function(s){var d=document.createElement('div');d.className='sk';var c=document.createElement('canvas');c.width=c.height=32;
+    var im=new Image();im.onload=function(){var x=c.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(im,8,8,8,8,0,0,32,32);x.drawImage(im,40,8,8,8,0,0,32,32)};im.src='data:image/png;base64,'+s.png;
+    d.appendChild(c);var n=document.createElement('div');n.className='n';n.textContent=s.name;d.appendChild(n);
+    var r=document.createElement('div');r.className='row';
+    var e=document.createElement('button');e.className='p';e.textContent='Edit';e.onclick=function(){curId=s.id;$('nm').value=s.name;slim=!!s.slim;loadImg('data:image/png;base64,'+s.png,function(){layout();pvUpdate();saveDraft();$('nv').children[0].onclick();$('pages').scrollTop=0;toast('Editing '+s.name)})};
+    var x=document.createElement('button');x.className='d';x.textContent='Delete';x.onclick=function(){if(x.dataset.s){call('lvDelete',s.id);loadLib()}else{x.dataset.s=1;x.textContent='Sure?';setTimeout(function(){x.dataset.s='';x.textContent='Delete'},2500)}};
+    r.appendChild(e);r.appendChild(x);d.appendChild(r);g.appendChild(d)});
+  var i=lp();$('lp').textContent=i}
+function lp(){var r=call('lvInfo');try{r=JSON.parse(r);return r.path?'Pack folder: '+r.path:'Pack folder not found yet'}catch(e){return ''}}
+$('ex').onclick=function(){toast(call('lvExport')||'Export failed')};
+function info(){var r=call('lvInfo'),t='';try{r=JSON.parse(r);t='Game folder: '+(r.path||'not found')+'\nSkins in pack: '+r.count+'\nPack version: '+r.ver+(r.note?'\n'+r.note:'')}catch(e){t='Run this inside LeviLauncher to see details.'}$('inf').textContent=t}
+function status(){var r=call('lvInfo');try{r=JSON.parse(r);$('st').textContent=r.count+' in pack'}catch(e){}}
+/* ---------- get skins ---------- */
+var SITES=[["The Skindex","Huge free library, PNG download","#16a34a","&#127917;","https://www.minecraftskins.com/"],["MCPEDL","Bedrock skin packs (.mcpack)","#f59e0b","&#128230;","https://mcpedl.com/category/skins/"],["CurseForge","Bedrock skins","#f97316","&#128293;","https://www.curseforge.com/minecraft-bedrock/skins"],["Modrinth","Search skins","#22c55e","&#127807;","https://modrinth.com/mods?q=skin"],["Planet Minecraft","Community skins","#3b82f6","&#127760;","https://www.planetminecraft.com/skins/"],["NameMC","Skins by player","#8b5cf6","&#128269;","https://namemc.com/minecraft-skins"]];
+SITES.forEach(function(s){var d=document.createElement('div');d.className='site';d.innerHTML='<div class="ic" style="background:'+s[2]+'33">'+s[3]+'</div><div><b>'+s[0]+'</b><small>'+s[1]+'</small></div>';d.onclick=function(){if(N)location.href=s[4];else toast('Open inside LeviLauncher')};$('sites').appendChild(d)});
+$('gn').onclick=function(){var n=$('un2').value.trim();if(!n)return toast('Type a player name');toast('Looking up '+n+'...');call('lvFetchName',n)};
+$('gu').onclick=function(){var u=$('ur').value.trim();if(!/^https?:\/\//.test(u))return toast('Paste a full link');toast('Downloading...');call('lvFetchUrl',u)};
+window.__lv=function(j){try{var o=typeof j==='string'?JSON.parse(j):j}catch(e){return}
+  if(o.t==='imp'){toast(o.n?('Imported '+o.n+' skin'+(o.n>1?'s':'')+' into Levionic'):(o.msg||'No skin found in that file'));status();if($('p1').className.indexOf('on')>0)loadLib()}
+  else if(o.t==='msg')toast(o.msg)};
+window.addEventListener('resize',layout);
+layout();pvUpdate();status();
+setTimeout(function(){if(window.skinview3d&&!viewer)pvUpdate()},1500);
+</script></body></html>

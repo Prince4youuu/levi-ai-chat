@@ -126,6 +126,21 @@ jobs:
           name: levi-call-levipack
           path: dist/levi-call.levipack
 
+      - name: Package Levionic
+        run: |
+          mkdir -p dist/levionic
+          cp build/out/liblevionic.so dist/levionic/
+          cp manifest_levionic.json dist/levionic/manifest.json
+          cd dist/levionic
+          zip -r ../levionic.levipack manifest.json liblevionic.so
+          cd ..
+          unzip -l levionic.levipack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: levionic-levipack
+          path: dist/levionic.levipack
+
       - name: Publish packs to builds branch
         run: |
           mkdir -p /tmp/pub

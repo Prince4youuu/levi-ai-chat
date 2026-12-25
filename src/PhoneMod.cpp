@@ -36,18 +36,27 @@
 
 namespace {
 
-#ifdef LEVI_CALL_ONLY
+#if defined(LEVI_SKIN_ONLY)
+constexpr const char *kModuleId = "levionic.module";
+constexpr const char *kButtonId = "levionic.btn_open";
+constexpr const char *kModName = "Levionic";
+constexpr const char *kBtnLabel = "Skins";
+constexpr bool kCallOnly = false;
+constexpr bool kSkinOnly = true;
+#elif defined(LEVI_CALL_ONLY)
 constexpr const char *kModuleId = "levi_call.module";
 constexpr const char *kButtonId = "levi_call.btn_open";
 constexpr const char *kModName = "Levi Call";
 constexpr const char *kBtnLabel = "Call";
 constexpr bool kCallOnly = true;
+constexpr bool kSkinOnly = false;
 #else
 constexpr const char *kModuleId = "levi_phone.module";
 constexpr const char *kButtonId = "levi_phone.btn_open";
 constexpr const char *kModName = "Virtual Phone";
 constexpr const char *kBtnLabel = "Phone";
 constexpr bool kCallOnly = false;
+constexpr bool kSkinOnly = false;
 #endif
 
 using DrawCmd = pl::modmenu::DrawCommand;
@@ -812,7 +821,15 @@ void overlayCall(int which) {   // 0 show, 1 hide, 2 toggle, 3 destroy
     put("phone_gothic.html", kGothicHtml, kGothicHtmlLen);
     put("phone_media.js", kMediaJs, kMediaJsLen);
     put("phone_store.html", kStoreHtml, kStoreHtmlLen);
-    put("phone_icon.png", kBubbleIcon, kBubbleIconLen);
+    put("phone_skins.html", kSkinsHtml, kSkinsHtmlLen);
+    if (kSkinOnly) { put("phone_icon.png", kLevionicIcon, kLevionicIconLen); }
+    else put("phone_icon.png", kBubbleIcon, kBubbleIconLen);
+    {
+      const std::string flag2 = g_dir + "/skin_only.flag";
+      std::error_code ec2;
+      if (kSkinOnly) { std::ofstream f(flag2, std::ios::trunc); f << "1"; }
+      else std::filesystem::remove(flag2, ec2);
+    }
     {   // Levi Call pack opens straight into the call page; the Virtual Phone pack must never see this flag
       const std::string flag = g_dir + "/call_only.flag";
       std::error_code ec;
@@ -1436,7 +1453,7 @@ public:
     using pl::modmenu::ConfigType;
     const bool ok =
         pl::modmenu::ModuleBuilder(kModuleId, kModName)
-            .description(kCallOnly ? "Levi Call: friends, voice and 3D video calls, chat and live game-screen sharing in a small floating window. Drag the top bar to move it."
+            .description(kSkinOnly ? "Levionic: build and edit Minecraft skins, import skins from the web (MCPEDL, CurseForge, Skindex...) and install them into the game. Drag the top bar to move it." : kCallOnly ? "Levi Call: friends, voice and 3D video calls, chat and live game-screen sharing in a small floating window. Drag the top bar to move it."
                                : "A floating phone over Minecraft with a real browser and your apps (YouTube, Instagram, ChatGPT...). Drag the top bar to move it.")
             .defaultEnabled(false)
             .hideInHudEditor(true)

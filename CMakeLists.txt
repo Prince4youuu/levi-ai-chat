@@ -158,3 +158,21 @@ endif()
 target_link_options(levi_call PRIVATE -Wl,--unresolved-symbols=ignore-all)
 set_target_properties(levi_call PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+
+
+# ---- seventh pack: Levionic (skin builder / importer, same code base) ----
+add_library(levionic SHARED src/PhoneMod.cpp)
+target_include_directories(levionic PRIVATE
+    "${preloader_android_SOURCE_DIR}/include"
+    "${fmt_SOURCE_DIR}/include")
+target_compile_definitions(levionic PRIVATE FMT_HEADER_ONLY=1 LEVI_SKIN_ONLY=1)
+target_compile_options(levionic PRIVATE
+    -Wall -Wextra -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(levionic PRIVATE
+    -Wl,--no-as-needed preloader_stub -Wl,--as-needed)
+if(LOG_LIB)
+    target_link_libraries(levionic PRIVATE "${LOG_LIB}")
+endif()
+target_link_options(levionic PRIVATE -Wl,--unresolved-symbols=ignore-all)
+set_target_properties(levionic PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")

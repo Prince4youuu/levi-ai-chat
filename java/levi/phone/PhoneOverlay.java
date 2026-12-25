@@ -149,7 +149,7 @@ public final class PhoneOverlay {
     private static void applyAdJs() {
         if (web == null || !adBlock) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-store.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-skins.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){if(window.__lpad)return;window.__lpad=1;"
             + "var st=document.createElement('style');st.textContent=\"" + AD_CSS.replace("\"", "\\\"") + "\";(document.head||document.documentElement).appendChild(st);"
             + "if(/youtube\\.com$/.test(location.hostname)){setInterval(function(){try{"
@@ -332,8 +332,10 @@ public final class PhoneOverlay {
             if (dataDir == null && !appsPath.isEmpty()) { dataDir = new File(appsPath).getParentFile(); loadPrefs(); }
             if (!canOverlay()) { askPermission(); return; }
             callOnly = dataDir != null && new File(dataDir, "call_only.flag").exists();
+            skinOnly = dataDir != null && new File(dataDir, "skin_only.flag").exists();
             if (!built) build();
             if (callOnly) { if (tbRow != null) tbRow.setVisibility(View.GONE); if (wBtn != null) wBtn.setVisibility(View.GONE); }
+            if (skinOnly && wBtn != null) wBtn.setVisibility(View.GONE);
             if (bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
             minimized = false;
             if (!rootAttached) { wm.addView(root, lp); rootAttached = true; }
@@ -341,6 +343,7 @@ public final class PhoneOverlay {
             status = "ready";
             ui(new Runnable() { @Override public void run() { try {
                 ensureWeb();
+                if (skinOnly) { if (!onSkinPage() && !webShown) openSkin(); }
                 if (callOnly) { String cu = web != null ? web.getUrl() : null; if (cu == null || !cu.startsWith("https://levi-call.app")) openCall(); }
             } catch (Throwable ignored) {} } });   // warm up the browser so apps open faster
         } catch (Throwable t) {
@@ -967,7 +970,415 @@ public final class PhoneOverlay {
     }
 
     /** Called from page JavaScript when a text field gains / loses focus. */
+    // ------------------------------------------------------------ Levionic (skin builder / importer)
+    private static boolean skinOnly;
+    private static final String SK_BASE = "https://levi-skins.app/";
+    private static final String PACK_UUID = "5b1f6c0e-3a6e-4c1d-9a55-2f7d3c9e11a1";
+    private static final String MOD_UUID = "c7a2e8d4-81b0-4f3a-b6a9-0d4e5f6a7b82";
+
+    private static void openSkin() {
+        try {
+            File f = new File(dataDir, "phone_skins.html");
+            if (!f.exists()) { toast("Levionic page missing"); return; }
+            showWeb(true);
+            applyUa(false);
+            if (zoomBox != null) zoomBox.setVisibility(View.GONE);
+            titleTv.setText("Levionic");
+            urlBox.setText("");
+            web.loadDataWithBaseURL(SK_BASE, readAll(f), "text/html", "UTF-8", SK_BASE);
+        } catch (Throwable t) { toast("Levionic error: " + t); }
+    }
+
+    private static boolean onSkinPage() {
+        try { String u = web != null ? web.getUrl() : null; return u != null && u.startsWith("https://levi-skins.app"); } catch (Throwable t) { return false; }
+    }
+
+    private static void skinBack() {
+        try {
+            if (onSkinPage()) return;
+            if (web != null && web.canGoBack()) {
+                android.webkit.WebBackForwardList l = web.copyBackForwardList();
+                int i = l.getCurrentIndex() - 1;
+                String pu = i >= 0 ? l.getItemAtIndex(i).getUrl() : null;
+                if (pu != null && pu.startsWith("http") && !pu.startsWith("https://levi-skins.app")) { web.goBack(); return; }
+            }
+            openSkin();
+        } catch (Throwable t) { openSkin(); }
+    }
+
+    private static File skinStore() { File d = new File(dataDir, "levionic"); d.mkdirs(); return d; }
+
+    private static org.json.JSONObject skinIndex() {
+        try { File f = new File(skinStore(), "index.json"); if (f.exists()) return new org.json.JSONObject(readAll(f)); } catch (Throwable ignored) {}
+        try { return new org.json.JSONObject().put("ver", 0).put("skins", new org.json.JSONArray()); } catch (Throwable t) { return new org.json.JSONObject(); }
+    }
+
+    private static void skinIndexSave(org.json.JSONObject o) {
+        try { writeBytes(new File(skinStore(), "index.json"), o.toString().getBytes("UTF-8")); } catch (Throwable ignored) {}
+    }
+
+    private static void writeBytes(File f, byte[] b) throws Exception {
+        File p = f.getParentFile(); if (p != null) p.mkdirs();
+        FileOutputStream o = new FileOutputStream(f);
+        try { o.write(b); } finally { o.close(); }
+    }
+
+    private static byte[] readBytes(File f) throws Exception {
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        try { return readStream(in, 64 << 20); } finally { in.close(); }
+    }
+
+    private static byte[] readStream(InputStream in, int cap) throws Exception {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[16384]; int n;
+        while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (bo.size() > cap) throw new java.io.IOException("file too big"); }
+        return bo.toByteArray();
+    }
+
+    private static String skinNote = "";
+
+    private static void zipDir(java.util.zip.ZipOutputStream z, File d, String pre) throws Exception {
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (f.isDirectory()) zipDir(z, f, pre + f.getName() + "/");
+            else { z.putNextEntry(new java.util.zip.ZipEntry(pre + f.getName())); z.write(readBytes(f)); z.closeEntry(); }
+        }
+    }
+
+    /** The game's com.mojang folder (version isolation in the launcher moves it, so look in a few places). */
+    private static File mojangDir() {
+        List<File> c = new ArrayList<File>();
+        try { File e = ctx.getExternalFilesDir(null); if (e != null) c.add(new File(e, "games/com.mojang")); } catch (Throwable ignored) {}
+        File sd = android.os.Environment.getExternalStorageDirectory();
+        c.add(new File(sd, "games/com.mojang"));
+        try { scanMojang(new File(sd, "games"), 0, c); } catch (Throwable ignored) {}
+        for (File d : c) if (new File(d, "minecraftWorlds").isDirectory()) return d;
+        for (File d : c) if (d.isDirectory() && d.canWrite()) return d;
+        return c.isEmpty() ? null : c.get(0);
+    }
+
+    private static void scanMojang(File d, int depth, List<File> out) {
+        if (depth > 5 || d == null) return;
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (!f.isDirectory()) continue;
+            if (f.getName().equals("com.mojang")) out.add(f); else scanMojang(f, depth + 1, out);
+        }
+    }
+
+    private static String safeName(String s) {
+        if (s == null) s = "";
+        s = s.replaceAll("[\\r\\n=\\\\\"]", " ").replaceAll("\\s+", " ").trim();
+        if (s.length() > 24) s = s.substring(0, 24).trim();
+        return s.isEmpty() ? "Skin" : s;
+    }
+
+    private static Bitmap normSkin(byte[] data) {
+        try {
+            Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (b == null) return null;
+            if (b.getWidth() == 64 && b.getHeight() == 64) return b;
+            if (b.getWidth() == 64 && b.getHeight() == 32) {
+                Bitmap o = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas c = new android.graphics.Canvas(o);
+                c.drawBitmap(b, 0, 0, null);
+                android.graphics.Rect s1 = new android.graphics.Rect(0, 16, 16, 32), s2 = new android.graphics.Rect(40, 16, 56, 32);
+                c.drawBitmap(b, s1, new android.graphics.Rect(16, 48, 32, 64), null);
+                c.drawBitmap(b, s2, new android.graphics.Rect(32, 48, 48, 64), null);
+                return o;
+            }
+            if (b.getWidth() == b.getHeight() && b.getWidth() % 64 == 0 && b.getWidth() <= 512) return Bitmap.createScaledBitmap(b, 64, 64, false);
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /** returns the skin id, or null when the bytes are not a usable skin picture */
+    private static String skinAdd(String id, String name, boolean slim, byte[] png) throws Exception {
+        Bitmap b = normSkin(png);
+        if (b == null) return null;
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        b.compress(Bitmap.CompressFormat.PNG, 100, bo);
+        org.json.JSONObject idx = skinIndex();
+        org.json.JSONArray arr = idx.optJSONArray("skins");
+        if (arr == null) { arr = new org.json.JSONArray(); idx.put("skins", arr); }
+        int at = -1;
+        if (id != null && !id.isEmpty()) for (int i = 0; i < arr.length(); i++) if (id.equals(arr.getJSONObject(i).optString("id"))) at = i;
+        if (at < 0) id = "s" + Long.toString(System.currentTimeMillis(), 36) + Integer.toString((int) (Math.random() * 1296), 36);
+        org.json.JSONObject e = new org.json.JSONObject().put("id", id).put("name", safeName(name)).put("slim", slim);
+        if (at >= 0) arr.put(at, e); else arr.put(e);
+        writeBytes(new File(skinStore(), id + ".png"), bo.toByteArray());
+        skinIndexSave(idx);
+        return id;
+    }
+
+    /** write / refresh the "Levionic Skins" skin pack inside the game folder; returns "" on success else the problem */
+    private static String skinPackWrite() {
+        try {
+            org.json.JSONObject idx = skinIndex();
+            org.json.JSONArray arr = idx.optJSONArray("skins");
+            if (arr == null) arr = new org.json.JSONArray();
+            idx.put("ver", idx.optInt("ver", 0) + 1);
+            skinIndexSave(idx);
+            File m = mojangDir();
+            if (m == null) return "game folder not found";
+            File pack = new File(new File(m, "skin_packs"), "Levionic");
+            pack.mkdirs();
+            if (!pack.isDirectory()) return "cannot create " + pack.getPath();
+            File[] old = pack.listFiles();
+            if (old != null) for (File f : old) if (f.getName().endsWith(".png")) f.delete();
+            StringBuilder lang = new StringBuilder("skinpack.Levionic=Levionic Skins\n");
+            org.json.JSONArray sj = new org.json.JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject s = arr.getJSONObject(i);
+                String id = s.getString("id");
+                File src = new File(skinStore(), id + ".png");
+                if (!src.exists()) continue;
+                writeBytes(new File(pack, id + ".png"), readBytes(src));
+                sj.put(new org.json.JSONObject().put("localization_name", id).put("geometry", s.optBoolean("slim") ? "geometry.humanoid.customSlim" : "geometry.humanoid.custom").put("texture", id + ".png").put("type", "free"));
+                lang.append("skin.Levionic.").append(id).append('=').append(safeName(s.optString("name"))).append('\n');
+            }
+            int v = idx.optInt("ver", 1);
+            org.json.JSONObject man = new org.json.JSONObject()
+                .put("format_version", 1)
+                .put("header", new org.json.JSONObject().put("name", "Levionic Skins").put("description", "Made with Levionic").put("uuid", PACK_UUID).put("version", new org.json.JSONArray().put(1).put(0).put(v)))
+                .put("modules", new org.json.JSONArray().put(new org.json.JSONObject().put("type", "skin_pack").put("uuid", MOD_UUID).put("version", new org.json.JSONArray().put(1).put(0).put(0))));
+            writeBytes(new File(pack, "manifest.json"), man.toString().getBytes("UTF-8"));
+            writeBytes(new File(pack, "skins.json"), new org.json.JSONObject().put("serialize_name", "Levionic").put("localization_name", "Levionic").put("skins", sj).toString().getBytes("UTF-8"));
+            writeBytes(new File(new File(pack, "texts"), "en_US.lang"), lang.toString().getBytes("UTF-8"));
+            writeBytes(new File(new File(pack, "texts"), "languages.json"), "[\"en_US\"]".getBytes("UTF-8"));
+            skinNote = "";
+            return "";
+        } catch (Throwable t) {
+            return String.valueOf(t.getMessage() != null ? t.getMessage() : t);
+        }
+    }
+
+    private static File outDir() {
+        try {
+            File d = new File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Levionic");
+            d.mkdirs();
+            File t = new File(d, ".t"); FileOutputStream o = new FileOutputStream(t); o.close(); t.delete();
+            return d;
+        } catch (Throwable ignored) {}
+        File e = ctx.getExternalFilesDir("Levionic");
+        if (e != null) e.mkdirs();
+        return e;
+    }
+
+    private static void skinJs(final String json) {
+        ui(new Runnable() { @Override public void run() {
+            try {
+                if (onSkinPage()) web.evaluateJavascript("window.__lv&&window.__lv(" + org.json.JSONObject.quote(json) + ")", null);
+                else { org.json.JSONObject o = new org.json.JSONObject(json); String m = o.optString("msg"); if (m.isEmpty() && o.optInt("n") > 0) m = "Imported " + o.optInt("n") + " skin(s) into Levionic"; if (!m.isEmpty()) toast(m); }
+            } catch (Throwable ignored) {}
+        } });
+    }
+
+    private static void skinReport(int n, int skipped, String why) {
+        try {
+            String err = n > 0 ? skinPackWrite() : "";
+            org.json.JSONObject o = new org.json.JSONObject().put("t", "imp").put("n", n);
+            String msg = "";
+            if (n == 0) msg = why != null && !why.isEmpty() ? why : "No usable skin found in that file";
+            else {
+                if (skipped > 0) msg += skipped + " skipped (custom shape). ";
+                if (!err.isEmpty()) msg += "Saved in Levionic, but could not write to game: " + err;
+                else msg += "Imported " + n + " skin" + (n > 1 ? "s" : "") + " into Levionic. Restart Minecraft to see them.";
+            }
+            o.put("msg", msg);
+            skinJs(o.toString());
+        } catch (Throwable ignored) {}
+    }
+
+    private static byte[] httpGet(String url, String ua, String cookie) throws Exception {
+        String cur = url;
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", ua != null ? ua : UA);
+            if (cookie != null && hop == 0) c.setRequestProperty("Cookie", cookie);
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400 && c.getHeaderField("Location") != null) {
+                cur = new URL(new URL(cur), c.getHeaderField("Location")).toString();
+                continue;
+            }
+            if (code != 200) throw new java.io.IOException("HTTP " + code);
+            InputStream in = c.getInputStream();
+            try { return readStream(in, 60 << 20); } finally { in.close(); }
+        }
+        throw new java.io.IOException("too many redirects");
+    }
+
+    private static boolean isPng(byte[] b) { return b != null && b.length > 8 && (b[0] & 255) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G'; }
+    private static boolean isZip(byte[] b) { return b != null && b.length > 4 && b[0] == 'P' && b[1] == 'K'; }
+
+    /** @return {imported, skipped} */
+    private static int[] skinImportBytes(byte[] d, String name, int depth) throws Exception {
+        int[] r = new int[2];
+        if (isPng(d)) {
+            String base = name == null ? "Skin" : name.replaceAll("\\.[A-Za-z0-9]{2,8}$", "");
+            if (skinAdd(null, base, false, d) != null) r[0]++;
+            return r;
+        }
+        if (!isZip(d) || depth > 2) return r;
+        java.util.LinkedHashMap<String, byte[]> files = new java.util.LinkedHashMap<String, byte[]>();
+        java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(d));
+        java.util.zip.ZipEntry ze; int cnt = 0;
+        while ((ze = z.getNextEntry()) != null && cnt++ < 800) {
+            if (ze.isDirectory()) continue;
+            String n = ze.getName().replace('\\', '/');
+            if (n.contains("..")) continue;
+            String ln = n.toLowerCase();
+            if (!(ln.endsWith(".png") || ln.endsWith(".json") || ln.endsWith(".lang") || ln.endsWith(".mcpack") || ln.endsWith(".zip") || ln.endsWith(".mcaddon"))) continue;
+            try { files.put(n, readStream(z, 24 << 20)); } catch (Throwable ignored) {}
+        }
+        z.close();
+        String sjPath = null;
+        for (String k : files.keySet()) if (k.equals("skins.json") || k.endsWith("/skins.json")) { sjPath = k; break; }
+        if (sjPath != null) {
+            String dir = sjPath.substring(0, sjPath.length() - "skins.json".length());
+            org.json.JSONObject sj = new org.json.JSONObject(new String(files.get(sjPath), "UTF-8"));
+            String ser = sj.optString("serialize_name", "");
+            java.util.HashMap<String, String> lang = new java.util.HashMap<String, String>();
+            byte[] lb = files.get(dir + "texts/en_US.lang");
+            if (lb != null) for (String ln : new String(lb, "UTF-8").split("\n")) { int q = ln.indexOf('='); if (q > 0) lang.put(ln.substring(0, q).trim(), ln.substring(q + 1).split("##")[0].trim()); }
+            org.json.JSONArray arr = sj.optJSONArray("skins");
+            for (int i = 0; arr != null && i < arr.length() && r[0] < 80; i++) {
+                org.json.JSONObject s = arr.getJSONObject(i);
+                String geo = s.optString("geometry", "geometry.humanoid.custom");
+                boolean slim = geo.toLowerCase().contains("slim");
+                if (!geo.startsWith("geometry.humanoid.custom")) { r[1]++; continue; }
+                byte[] tx = files.get(dir + s.optString("texture"));
+                if (tx == null) continue;
+                String loc = s.optString("localization_name", "Skin " + (i + 1));
+                String nm = lang.get("skin." + ser + "." + loc);
+                if (skinAdd(null, nm != null ? nm : loc, slim, tx) != null) r[0]++;
+            }
+            return r;
+        }
+        for (java.util.Map.Entry<String, byte[]> e : files.entrySet()) {
+            String ln = e.getKey().toLowerCase();
+            if (ln.endsWith(".mcpack") || ln.endsWith(".zip") || ln.endsWith(".mcaddon")) { int[] x = skinImportBytes(e.getValue(), null, depth + 1); r[0] += x[0]; r[1] += x[1]; }
+        }
+        for (java.util.Map.Entry<String, byte[]> e : files.entrySet()) {
+            String k = e.getKey(), ln = k.toLowerCase();
+            if (!ln.endsWith(".png") || ln.contains("pack_icon") || ln.contains("/textures/blocks") || ln.contains("/textures/items") || r[0] >= 80) continue;
+            Bitmap b = null;
+            try { b = BitmapFactory.decodeByteArray(e.getValue(), 0, e.getValue().length); } catch (Throwable ignored) {}
+            if (b == null || b.getWidth() != 64 || (b.getHeight() != 64 && b.getHeight() != 32)) continue;
+            String nm = k.substring(k.lastIndexOf('/') + 1).replaceAll("\\.png$", "");
+            if (skinAdd(null, nm, nm.toLowerCase().contains("slim"), e.getValue()) != null) r[0]++;
+        }
+        return r;
+    }
+
+    private static void skinImportAsync(final String url, final String ua, final String cookie, final String fname) {
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                byte[] d = httpGet(url, ua, cookie);
+                int[] r = skinImportBytes(d, fname, 0);
+                skinReport(r[0], r[1], isPng(d) || isZip(d) ? "No usable skin in that file" : "That link is not a skin or skin pack");
+            } catch (Throwable t) { skinReport(0, 0, "Download failed: " + t.getMessage()); }
+        } }).start();
+    }
+
+    private static void skinFetchName(final String name) {
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                if (name == null || !name.matches("[A-Za-z0-9_]{1,16}")) { skinReport(0, 0, "That is not a valid player name"); return; }
+                byte[] png = null; boolean slim = false; String real = name;
+                try {
+                    org.json.JSONObject p = new org.json.JSONObject(new String(httpGet("https://api.mojang.com/users/profiles/minecraft/" + name, null, null), "UTF-8"));
+                    real = p.optString("name", name);
+                    org.json.JSONObject prof = new org.json.JSONObject(new String(httpGet("https://sessionserver.mojang.com/session/minecraft/profile/" + p.getString("id"), null, null), "UTF-8"));
+                    String val = prof.getJSONArray("properties").getJSONObject(0).getString("value");
+                    org.json.JSONObject sk = new org.json.JSONObject(new String(android.util.Base64.decode(val, android.util.Base64.DEFAULT), "UTF-8")).getJSONObject("textures").getJSONObject("SKIN");
+                    slim = sk.has("metadata") && "slim".equals(sk.getJSONObject("metadata").optString("model"));
+                    png = httpGet(sk.getString("url").replace("http://", "https://"), null, null);
+                } catch (Throwable first) {
+                    try { png = httpGet("https://minotar.net/skin/" + name, null, null); } catch (Throwable second) { skinReport(0, 0, "Could not find skin for " + name); return; }
+                }
+                int n = skinAdd(null, real, slim, png) != null ? 1 : 0;
+                skinReport(n, 0, "Could not read that skin");
+            } catch (Throwable t) { skinReport(0, 0, "Lookup failed: " + t.getMessage()); }
+        } }).start();
+    }
+
     public static final class Bridge {
+        private boolean skinPage() { String u = urlOnUi(); return u != null && u.startsWith("https://levi-skins.app"); }
+        @JavascriptInterface public String lvList() {
+            if (!skinPage()) return "[]";
+            try {
+                org.json.JSONArray arr = skinIndex().optJSONArray("skins"), out = new org.json.JSONArray();
+                for (int i = 0; arr != null && i < arr.length(); i++) {
+                    org.json.JSONObject s = arr.getJSONObject(i);
+                    File f = new File(skinStore(), s.getString("id") + ".png");
+                    if (!f.exists()) continue;
+                    s.put("png", android.util.Base64.encodeToString(readBytes(f), android.util.Base64.NO_WRAP));
+                    out.put(s);
+                }
+                return out.toString();
+            } catch (Throwable t) { return "[]"; }
+        }
+        @JavascriptInterface public String lvSave(String id, String name, boolean slim, String b64) {
+            if (!skinPage()) return "{\"ok\":false,\"msg\":\"not allowed\"}";
+            try {
+                String nid = skinAdd(id, name, slim, android.util.Base64.decode(b64, android.util.Base64.DEFAULT));
+                if (nid == null) return "{\"ok\":false,\"msg\":\"Skin picture is not valid\"}";
+                String err = skinPackWrite();
+                org.json.JSONObject o = new org.json.JSONObject().put("ok", err.isEmpty()).put("id", nid);
+                if (!err.isEmpty()) o.put("msg", "Saved in Levionic, but the game folder is not writable (" + err + "). Use Export .mcpack in Library.");
+                return o.toString();
+            } catch (Throwable t) { return "{\"ok\":false,\"msg\":" + org.json.JSONObject.quote(String.valueOf(t)) + "}"; }
+        }
+        @JavascriptInterface public void lvDelete(String id) {
+            if (!skinPage() || id == null || !id.matches("[a-z0-9]{3,24}")) return;
+            try {
+                org.json.JSONObject idx = skinIndex();
+                org.json.JSONArray arr = idx.optJSONArray("skins"), n = new org.json.JSONArray();
+                for (int i = 0; arr != null && i < arr.length(); i++) if (!id.equals(arr.getJSONObject(i).optString("id"))) n.put(arr.getJSONObject(i));
+                idx.put("skins", n); skinIndexSave(idx);
+                new File(skinStore(), id + ".png").delete();
+                skinPackWrite();
+            } catch (Throwable ignored) {}
+        }
+        @JavascriptInterface public String lvInfo() {
+            if (!skinPage()) return "{}";
+            try {
+                org.json.JSONObject idx = skinIndex();
+                File m = mojangDir();
+                org.json.JSONObject o = new org.json.JSONObject().put("count", idx.optJSONArray("skins") != null ? idx.optJSONArray("skins").length() : 0).put("ver", idx.optInt("ver", 0));
+                if (m != null) o.put("path", new File(new File(m, "skin_packs"), "Levionic").getPath());
+                return o.toString();
+            } catch (Throwable t) { return "{}"; }
+        }
+        @JavascriptInterface public String lvExport() {
+            if (!skinPage()) return "not allowed";
+            try {
+                String err = skinPackWrite();
+                File m = mojangDir();
+                File pack = new File(new File(m, "skin_packs"), "Levionic");
+                File out = new File(outDir(), "Levionic.mcpack");
+                java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(out));
+                zipDir(z, pack, "");
+                z.close();
+                return "Saved " + out.getPath();
+            } catch (Throwable t) { return "Export failed: " + t.getMessage(); }
+        }
+        @JavascriptInterface public String lvDownload(String name, String b64) {
+            if (!skinPage()) return "not allowed";
+            try {
+                File out = new File(outDir(), safeName(name).replace('/', '_') + ".png");
+                writeBytes(out, android.util.Base64.decode(b64, android.util.Base64.DEFAULT));
+                return "Saved " + out.getPath();
+            } catch (Throwable t) { return "Save failed: " + t.getMessage(); }
+        }
+        @JavascriptInterface public void lvFetchName(String n) { if (skinPage()) skinFetchName(n); }
+        @JavascriptInterface public void lvFetchUrl(String u) { if (skinPage() && u != null && u.startsWith("http")) skinImportAsync(u, null, null, "Skin"); }
         @JavascriptInterface public String micStatus() {
             try { return ctx.checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED ? "granted" : "NOT granted to the game app"; }
             catch (Throwable t) { return "unknown"; }
@@ -1615,7 +2026,7 @@ public final class PhoneOverlay {
     private static void applyMedia() {
         if (web == null) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-store.app")) return;
+        if (u == null || !u.startsWith("http") || u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-skins.app") || u.contains("levi-store.app")) return;
         try {
             if (mediaJs == null) { File f = new File(dataDir, "phone_media.js"); if (f.exists()) mediaJs = readAll(f); }
             if (mediaJs != null) web.evaluateJavascript(mediaJs, null);
@@ -1678,6 +2089,7 @@ public final class PhoneOverlay {
     }
 
     private static void showHome() {
+        if (skinOnly) { openSkin(); return; }
         setWinFocusable(false);
         hideIme();
         showWeb(false);
@@ -1687,6 +2099,7 @@ public final class PhoneOverlay {
     }
 
     private static void goBack() {
+        if (skinOnly) { skinBack(); return; }
         if (webShown && web != null && web.canGoBack()) web.goBack(); else showHome();
     }
 
@@ -1738,6 +2151,15 @@ public final class PhoneOverlay {
         web.setDownloadListener(new android.webkit.DownloadListener() {
             @Override public void onDownloadStart(String url, String ua, String cd, String mime, long len) {
                 try {
+                    if (skinOnly) {
+                        String lfn = android.webkit.URLUtil.guessFileName(url, cd, mime);
+                        String ll = lfn == null ? "" : lfn.toLowerCase();
+                        if (ll.endsWith(".png") || ll.endsWith(".mcpack") || ll.endsWith(".mcaddon") || ll.endsWith(".zip") || (mime != null && (mime.contains("png") || mime.contains("zip")))) {
+                            toast("Importing " + lfn + " ...");
+                            skinImportAsync(url, ua, CookieManager.getInstance().getCookie(url), lfn);
+                            return;
+                        }
+                    }
                     String fn = android.webkit.URLUtil.guessFileName(url, cd, mime);
                     android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url));
                     if (mime != null) r.setMimeType(mime);
@@ -1863,7 +2285,7 @@ public final class PhoneOverlay {
     private static void applyVw() {
         if (web == null) return;
         String u = web.getUrl();
-        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-store.app"))) return;
+        if (u == null || !u.startsWith("http") || (u.contains("levi-call.app") || u.contains("levi-music.app") || u.contains("levi-imagine.app") || u.contains("levi-gothic.app") || u.contains("levi-skins.app") || u.contains("levi-store.app"))) return;
         web.evaluateJavascript("(function(){window.__lpvw=" + vw + ";function f(){var m=document.querySelector('meta[name=viewport]');"
                 + "if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m)}"
                 + "var c='width='+window.__lpvw+',initial-scale=1,user-scalable=yes';if(m.getAttribute('content')!==c)m.setAttribute('content',c);}"
