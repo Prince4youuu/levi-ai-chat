@@ -5,31 +5,31 @@
 <script src="https://cdn.jsdelivr.net/npm/skinview3d@3/bundles/skinview3d.bundle.js"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-:root{--bg:#0b1220;--card:#131c30;--line:#22304d;--ac:#22d3ee;--ac2:#6366f1;--tx:#e6edf9;--mu:#8a98b8}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.35 system-ui,sans-serif;overflow:hidden}
+:root{--bg:transparent;--card:rgba(255,255,255,.07);--line:rgba(255,140,214,.55);--ac:#ff8fd8;--ac2:#7dd3fc;--tx:#fdf2ff;--mu:#c9b6e8}
+html,body{margin:0;height:100%;background:rgba(14,8,34,.42);color:var(--tx);font:13px/1.35 system-ui,sans-serif;overflow:hidden}
 #app{display:flex;flex-direction:column;height:100%}
-#top{display:flex;align-items:center;gap:9px;padding:8px 12px;background:linear-gradient(90deg,#0f1a33,#101a2e);border-bottom:1px solid var(--line)}
+#top{display:flex;align-items:center;gap:9px;padding:8px 12px;background:linear-gradient(90deg,rgba(255,143,216,.18),rgba(125,211,252,.18));border-bottom:1px solid var(--line)}
 #top svg{width:30px;height:30px}
 #top b{font-size:16px;letter-spacing:.5px}
 #top small{display:block;color:var(--mu);font-size:10px;margin-top:-1px}
 #st{margin-left:auto;font-size:11px;color:var(--ac);max-width:48%;text-align:right}
 #pages{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px}
 .pg{display:none}.pg.on{display:block}
-nav{display:flex;border-top:1px solid var(--line);background:#0e1628}
+nav{display:flex;border-top:1px solid var(--line);background:rgba(20,10,44,.55)}
 nav div{flex:1;text-align:center;padding:8px 0 7px;color:var(--mu);font-size:11px}
 nav div i{display:block;font-style:normal;font-size:17px}
-nav div.on{color:var(--ac);background:rgba(34,211,238,.07)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:10px}
+nav div.on{color:var(--ac);background:rgba(255,143,216,.12);box-shadow:inset 0 2px 0 var(--ac)}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:11px;margin-bottom:11px;box-shadow:0 0 14px rgba(255,143,216,.15),inset 0 0 18px rgba(255,255,255,.03);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .card h3{margin:0 0 8px;font-size:12px;color:var(--ac);letter-spacing:.4px;text-transform:uppercase}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-input[type=text]{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:#0d1527;color:var(--tx);font:14px system-ui;outline:none}
-button{border:0;border-radius:10px;padding:9px 12px;font:600 12px system-ui;color:var(--tx);background:#1d2a47}
-button.p{background:linear-gradient(90deg,var(--ac2),var(--ac));color:#04121e}
+input[type=text]{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(10,5,28,.5);color:var(--tx);font:14px system-ui;outline:none}
+button{border:1px solid rgba(255,255,255,.18);border-radius:12px;padding:9px 12px;font:600 12px system-ui;color:var(--tx);background:rgba(255,255,255,.1)}
+button.p{background:linear-gradient(90deg,var(--ac),var(--ac2));color:#2a0a3a;box-shadow:0 0 10px rgba(255,143,216,.4)}
 button.d{background:#3b1d2a;color:#fda4af}
 button:active{transform:scale(.96)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
-.chips span{padding:6px 10px;border-radius:12px;background:#1a2542;color:var(--mu);font-size:12px}
-.chips span.on{background:var(--ac);color:#04121e;font-weight:700}
+.chips span{padding:6px 10px;border-radius:12px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);color:var(--mu);font-size:12px}
+.chips span.on{background:var(--ac);color:#2a0a3a;font-weight:700}
 #pv{display:flex;gap:10px}
 #v3{width:118px;height:150px;border-radius:12px;background:radial-gradient(#1c2a4a,#0d1527)}
 #v2{width:118px;height:150px;border-radius:12px;background:radial-gradient(#1c2a4a,#0d1527);display:none;image-rendering:pixelated}
@@ -37,7 +37,7 @@ button:active{transform:scale(.96)}
 #edw{overflow:auto;border-radius:10px;border:1px solid var(--line);background:#070c17;max-height:340px;-webkit-overflow-scrolling:touch}
 #dv{display:block;touch-action:none;image-rendering:pixelated}
 .tools{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}
-.tools button.on{background:var(--ac);color:#04121e}
+.tools button.on{background:var(--ac);color:#2a0a3a}
 .sw{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
 .sw i{width:22px;height:22px;border-radius:6px;border:1px solid #0006}
 .sl{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:var(--mu)}
@@ -47,7 +47,7 @@ button:active{transform:scale(.96)}
 .bld label{font-size:11px;color:var(--mu);display:flex;align-items:center;justify-content:space-between;gap:6px}
 .bld input[type=text]{width:76px;padding:6px 8px;font-size:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.sk{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;text-align:center}
+.sk{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:8px;text-align:center}
 .sk canvas{width:72px;height:72px;image-rendering:pixelated;background:#0d1527;border-radius:10px}
 .sk div.n{font-weight:700;margin:5px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sk .row{justify-content:center}
@@ -58,10 +58,10 @@ button:active{transform:scale(.96)}
 #toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);background:#10203dee;border:1px solid var(--ac);padding:8px 14px;border-radius:14px;font-size:12px;display:none;max-width:90%;text-align:center;z-index:9}
 </style></head><body><div id="app">
 <div id="top"><svg viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><path d="M20 14h10v28h14v10H20z" fill="#fff"/><rect x="38" y="14" width="8" height="8" rx="2" fill="#fff" opacity=".7"/></svg>
-<div><b>Levionic</b><small>Skin builder &amp; importer</small></div><div id="st"></div></div>
+<div><b>Levionic &#127872;</b><small>download &amp; import &#10024; skin studio</small></div><div id="st"></div></div>
 <div id="pages">
 
-<div class="pg on" id="p0">
+<div class="pg" id="p0">
  <div class="card"><div id="pv"><canvas id="v3" width="236" height="300"></canvas><canvas id="v2" width="118" height="150"></canvas>
   <div id="pvr"><input type="text" id="nm" placeholder="Skin name" maxlength="24">
    <div class="chips" id="mdl"></div>
@@ -84,12 +84,16 @@ button:active{transform:scale(.96)}
 
 <div class="pg" id="p1"><div class="card"><div class="row"><b id="lc">0 skins</b><button style="margin-left:auto" id="ex">Export .mcpack</button></div><div class="note" id="lp"></div></div><div class="grid" id="lib"></div></div>
 
-<div class="pg" id="p2">
- <div class="card"><h3>Java username</h3><div class="row"><input type="text" id="un2" placeholder="Player name (e.g. Technoblade)" style="flex:1"><button class="p" id="gn">Get</button></div></div>
- <div class="card"><h3>Paste a link</h3><div class="row"><input type="text" id="ur" placeholder=".png / .mcpack / .zip link" style="flex:1"><button class="p" id="gu">Import</button></div></div>
- <div class="card"><h3>Skin sites</h3>
-  <div id="sites"></div>
-  <div class="note">Open a site, tap its download button. When a <b>.png</b>, <b>.mcpack</b>, <b>.mcaddon</b> or <b>.zip</b> skin finishes downloading it is imported into Levionic automatically. Tap <b>H</b> to come back here.</div></div>
+<div class="pg on" id="p2">
+ <div class="card"><h3>&#11015; Download &amp; import</h3>
+  <div class="note" style="margin:0 0 8px">Paste any link: skin picture, skin pack, .mcpack, .mcaddon, .mcworld or a page that has one. Levionic downloads it and hands it to the running game.</div>
+  <input type="text" id="ur" placeholder="https://..."><div class="row" style="margin-top:8px"><button id="pa">Paste</button><button class="p" id="gu" style="flex:1">Download &amp; import</button></div></div>
+ <div class="card"><h3>&#127918; Java player skin</h3><div class="row"><input type="text" id="un2" placeholder="Player name" style="flex:1"><button class="p" id="gn">Get</button></div></div>
+ <div class="card"><h3>&#128065; Auto-import downloads</h3>
+  <div class="row"><div style="flex:1;font-size:12px">Anything you download in another app (Chrome, Telegram...) lands in Minecraft by itself while the game keeps running.</div><div class="chips" id="wt"></div></div>
+  <div class="note" id="wn"></div></div>
+ <div class="card"><h3>&#10024; Activity</h3><div id="feed" class="note" style="font-size:12px;line-height:1.5">Nothing yet.</div></div>
+ <div class="card"><div class="note" style="font-size:11px">Skin ideas: The Skindex, MCPEDL, CurseForge, Planet Minecraft, NameMC.</div></div>
 </div>
 
 <div class="pg" id="p3">
@@ -97,11 +101,12 @@ button:active{transform:scale(.96)}
  1. Build or import skins. They live in the <b>Levionic Skins</b> pack.<br>
  2. Tap <b>Save to game</b>. The pack is written into the game's skin_packs folder.<br>
  3. Restart Minecraft once. Then open <b>Dressing Room &rarr; Owned &rarr; Levionic Skins</b>.</div></div>
+ <div class="card"><h3>Install method</h3><div class="chips" id="md"></div><div class="note">Live = sent straight to the running game (no restart). Folder = written into skin_packs, needs a game restart. If Live shows no &quot;Import successful&quot; in Minecraft, switch to Folder.</div></div>
  <div class="card"><h3>Status</h3><div class="note" id="inf" style="font-size:12px;white-space:pre-wrap"></div></div>
  <div class="card"><div class="note">Levionic &middot; made by Prince4youuu</div></div>
 </div>
 </div>
-<nav id="nv"><div class="on"><i>&#9998;</i>Create</div><div><i>&#128218;</i>Library</div><div><i>&#127760;</i>Get skins</div><div><i>&#9432;</i>Info</div></nav>
+<nav id="nv"><div class="on"><i>&#11015;</i>Get</div><div><i>&#9998;</i>Editor</div><div><i>&#128218;</i>Skins</div><div><i>&#9881;</i>Info</div></nav>
 <div id="toast"></div></div>
 <script>
 function $(i){return document.getElementById(i)}
@@ -112,7 +117,8 @@ var TOOLS=["Pencil","Eraser","Fill","Picker","Pan"];
 function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(function(){t.style.display='none'},2800)}
 function chips(id,arr,get,set){var el=$(id);el.innerHTML='';arr.forEach(function(a,i){var b=document.createElement('span');b.textContent=Array.isArray(a)?a[0]:a;b.className=get()===i?'on':'';b.onclick=function(){set(i);chips(id,arr,get,set)};el.appendChild(b)})}
 /* tabs */
-[].forEach.call($('nv').children,function(d,i){d.onclick=function(){[].forEach.call($('nv').children,function(x,j){x.className=i===j?'on':''});for(var k=0;k<4;k++)$('p'+k).className='pg'+(k===i?' on':'');if(i===1)loadLib();if(i===3)info()}});
+var PG=['p2','p0','p1','p3'];
+[].forEach.call($('nv').children,function(d,i){d.onclick=function(){[].forEach.call($('nv').children,function(x,j){x.className=i===j?'on':''});for(var k=0;k<4;k++)$(PG[k]).className='pg'+(PG[k]===PG[i]?' on':'');if(i===2)loadLib();if(i===3)info();if(i===1){layout();pvUpdate()}}});
 /* ---------- skin data helpers ---------- */
 function hex(c){return '#'+c.map(function(v){return ('0'+v.toString(16)).slice(-2)}).join('')}
 function parse(h){h=h.replace('#','');if(h.length===3)h=h.replace(/./g,'$&$&');var n=parseInt(h,16);if(isNaN(n)||h.length!==6)return null;return [n>>16&255,n>>8&255,n&255]}
@@ -219,7 +225,7 @@ $('sv').onclick=function(){
   if(!N){toast('Open this inside LeviLauncher');return}
   var r=call('lvSave',curId,nm,slim,sk.toDataURL().split(',')[1]);
   try{r=JSON.parse(r)}catch(e){r={ok:false,msg:'No answer from game'}}
-  if(r.ok){curId=r.id;toast('Saved! Restart Minecraft, then Dressing Room > Owned > Levionic Skins')}else toast(r.msg||'Could not save');
+  if(r.ok){curId=r.id;toast(mode===1?'Saved! Restart Minecraft, then Dressing Room > Owned > Levionic Skins':'Saved and sent to Minecraft!')}else toast(r.msg||'Could not save');
   status()};
 $('dl').onclick=function(){var r=call('lvDownload',$('nm').value.trim()||'skin',sk.toDataURL().split(',')[1]);toast(r||'Saved to Downloads/Levionic')};
 /* ---------- library ---------- */
@@ -230,22 +236,30 @@ function renderLib(){var g=$('lib');g.innerHTML='';$('lc').textContent=lib.lengt
     var im=new Image();im.onload=function(){var x=c.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(im,8,8,8,8,0,0,32,32);x.drawImage(im,40,8,8,8,0,0,32,32)};im.src='data:image/png;base64,'+s.png;
     d.appendChild(c);var n=document.createElement('div');n.className='n';n.textContent=s.name;d.appendChild(n);
     var r=document.createElement('div');r.className='row';
-    var e=document.createElement('button');e.className='p';e.textContent='Edit';e.onclick=function(){curId=s.id;$('nm').value=s.name;slim=!!s.slim;loadImg('data:image/png;base64,'+s.png,function(){layout();pvUpdate();saveDraft();$('nv').children[0].onclick();$('pages').scrollTop=0;toast('Editing '+s.name)})};
+    var e=document.createElement('button');e.className='p';e.textContent='Edit';e.onclick=function(){curId=s.id;$('nm').value=s.name;slim=!!s.slim;loadImg('data:image/png;base64,'+s.png,function(){layout();pvUpdate();saveDraft();$('nv').children[1].onclick();$('pages').scrollTop=0;toast('Editing '+s.name)})};
     var x=document.createElement('button');x.className='d';x.textContent='Delete';x.onclick=function(){if(x.dataset.s){call('lvDelete',s.id);loadLib()}else{x.dataset.s=1;x.textContent='Sure?';setTimeout(function(){x.dataset.s='';x.textContent='Delete'},2500)}};
     r.appendChild(e);r.appendChild(x);d.appendChild(r);g.appendChild(d)});
   var i=lp();$('lp').textContent=i}
 function lp(){var r=call('lvInfo');try{r=JSON.parse(r);return r.path?'Pack folder: '+r.path:'Pack folder not found yet'}catch(e){return ''}}
 $('ex').onclick=function(){toast(call('lvExport')||'Export failed')};
-function info(){var r=call('lvInfo'),t='';try{r=JSON.parse(r);t='Game folder: '+(r.path||'not found')+'\nSkins in pack: '+r.count+'\nPack version: '+r.ver+(r.note?'\n'+r.note:'')}catch(e){t='Run this inside LeviLauncher to see details.'}$('inf').textContent=t}
+var mode=0;
+function info(){var o;try{o=JSON.parse(call('lvOpts')||'{}')}catch(e){o={}}mode=o.mode==='folder'?1:0;chips('md',["Live (no restart)","Folder (restart)"],function(){return mode},function(i){mode=i;call('lvSetMode',i?'folder':'live')});var r=call('lvInfo'),t='';try{r=JSON.parse(r);t='Game folder: '+(r.path||'not found')+'\nSkins in pack: '+r.count+'\nPack version: '+r.ver+(r.note?'\n'+r.note:'')}catch(e){t='Run this inside LeviLauncher to see details.'}$('inf').textContent=t}
 function status(){var r=call('lvInfo');try{r=JSON.parse(r);$('st').textContent=r.count+' in pack'}catch(e){}}
 /* ---------- get skins ---------- */
-var SITES=[["The Skindex","Huge free library, PNG download","#16a34a","&#127917;","https://www.minecraftskins.com/"],["MCPEDL","Bedrock skin packs (.mcpack)","#f59e0b","&#128230;","https://mcpedl.com/category/skins/"],["CurseForge","Bedrock skins","#f97316","&#128293;","https://www.curseforge.com/minecraft-bedrock/skins"],["Modrinth","Search skins","#22c55e","&#127807;","https://modrinth.com/mods?q=skin"],["Planet Minecraft","Community skins","#3b82f6","&#127760;","https://www.planetminecraft.com/skins/"],["NameMC","Skins by player","#8b5cf6","&#128269;","https://namemc.com/minecraft-skins"]];
-SITES.forEach(function(s){var d=document.createElement('div');d.className='site';d.innerHTML='<div class="ic" style="background:'+s[2]+'33">'+s[3]+'</div><div><b>'+s[0]+'</b><small>'+s[1]+'</small></div>';d.onclick=function(){if(N)location.href=s[4];else toast('Open inside LeviLauncher')};$('sites').appendChild(d)});
-$('gn').onclick=function(){var n=$('un2').value.trim();if(!n)return toast('Type a player name');toast('Looking up '+n+'...');call('lvFetchName',n)};
-$('gu').onclick=function(){var u=$('ur').value.trim();if(!/^https?:\/\//.test(u))return toast('Paste a full link');toast('Downloading...');call('lvFetchUrl',u)};
+var feed=[];
+function addFeed(m){feed.unshift(m);feed=feed.slice(0,8);$('feed').innerHTML=feed.map(function(x){return '&#8226; '+x.replace(/</g,'&lt;')}).join('<br>')}
+$('gn').onclick=function(){var n=$('un2').value.trim();if(!n)return toast('Type a player name');addFeed('Looking up '+n+'...');call('lvFetchName',n)};
+$('gu').onclick=function(){var u=$('ur').value.trim();if(!/^https?:\/\//.test(u))return toast('Paste a full link');addFeed('Starting...');call('lvLink',u);$('ur').value=''};
+$('pa').onclick=function(){var t=call('lvPaste');if(t)$('ur').value=t.trim();else toast('Clipboard is empty')};
+var wOn=true;
+function opts(){var r;try{r=JSON.parse(call('lvOpts')||'{}')}catch(e){r={}}wOn=!!r.watch;chips('wt',["On","Off"],function(){return wOn?0:1},function(i){wOn=i===0;call('lvWatch',wOn);opts()});
+  $('wn').textContent=r.dlAccess===false?'Levionic cannot read your Downloads folder (no storage access). Use the link box above instead.':(wOn?'Watching your Downloads folder.':'')}
+opts();
 window.__lv=function(j){try{var o=typeof j==='string'?JSON.parse(j):j}catch(e){return}
-  if(o.t==='imp'){toast(o.n?('Imported '+o.n+' skin'+(o.n>1?'s':'')+' into Levionic'):(o.msg||'No skin found in that file'));status();if($('p1').className.indexOf('on')>0)loadLib()}
+  if(o.t==='log'){addFeed(o.msg);toast(o.msg);return}
+  if(o.t==='imp'){addFeed(o.msg||'Imported');toast(o.n?('Imported '+o.n+' skin'+(o.n>1?'s':'')+' into Levionic'):(o.msg||'No skin found in that file'));status();if($('p1').className.indexOf('on')>0)loadLib()}
   else if(o.t==='msg')toast(o.msg)};
+try{mode=JSON.parse(call('lvOpts')||'{}').mode==='folder'?1:0}catch(e){}
 window.addEventListener('resize',layout);
 layout();pvUpdate();status();
 setTimeout(function(){if(window.skinview3d&&!viewer)pvUpdate()},1500);

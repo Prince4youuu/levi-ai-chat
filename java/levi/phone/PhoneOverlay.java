@@ -335,7 +335,7 @@ public final class PhoneOverlay {
             skinOnly = dataDir != null && new File(dataDir, "skin_only.flag").exists();
             if (!built) build();
             if (callOnly) { if (tbRow != null) tbRow.setVisibility(View.GONE); if (wBtn != null) wBtn.setVisibility(View.GONE); }
-            if (skinOnly && wBtn != null) wBtn.setVisibility(View.GONE);
+            if (skinOnly) { if (tbRow != null) tbRow.setVisibility(View.GONE); if (wBtn != null) wBtn.setVisibility(View.GONE); try { if (skinIndex().optBoolean("watch", true) && !watching) watchSet(true); } catch (Throwable ignored) {} }
             if (bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
             minimized = false;
             if (!rootAttached) { wm.addView(root, lp); rootAttached = true; }
@@ -1121,9 +1121,14 @@ public final class PhoneOverlay {
             if (arr == null) arr = new org.json.JSONArray();
             idx.put("ver", idx.optInt("ver", 0) + 1);
             skinIndexSave(idx);
-            File m = mojangDir();
-            if (m == null) return "game folder not found";
-            File pack = new File(new File(m, "skin_packs"), "Levionic");
+            boolean live = !"folder".equals(idx.optString("mode", "live"));
+            File pack;
+            if (live) pack = new File(skinStore(), "pack");
+            else {
+                File m = mojangDir();
+                if (m == null) return "game folder not found";
+                pack = new File(new File(m, "skin_packs"), "Levionic");
+            }
             pack.mkdirs();
             if (!pack.isDirectory()) return "cannot create " + pack.getPath();
             File[] old = pack.listFiles();
@@ -1149,10 +1154,152 @@ public final class PhoneOverlay {
             writeBytes(new File(new File(pack, "texts"), "en_US.lang"), lang.toString().getBytes("UTF-8"));
             writeBytes(new File(new File(pack, "texts"), "languages.json"), "[\"en_US\"]".getBytes("UTF-8"));
             skinNote = "";
+            if (live) {
+                File mp = new File(skinStore(), "Levionic.mcpack");
+                java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(mp));
+                zipDir(z, pack, "");
+                z.close();
+                return skinFire(mp);
+            }
             return "";
         } catch (Throwable t) {
             return String.valueOf(t.getMessage() != null ? t.getMessage() : t);
         }
+    }
+
+
+    /** Hand a .mcpack/.mcaddon/.mcworld file to the RUNNING game, exactly like opening it from a file manager: Minecraft imports it live. */
+    private static String skinFire(final File f) {
+        try {
+            final android.app.Activity a = gameActivity();
+            if (a == null) return "game window not found";
+            ui(new Runnable() { @Override public void run() {
+                try {
+                    try { android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder().build()); } catch (Throwable ignored) {}
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(Uri.fromFile(f), "application/octet-stream");
+                    i.setComponent(new android.content.ComponentName(a.getPackageName(), a.getClass().getName()));
+                    i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    a.startActivity(i);
+                } catch (Throwable t) { toast("Send to Minecraft failed: " + t); }
+            } });
+            return "";
+        } catch (Throwable t) { return String.valueOf(t); }
+    }
+
+    private static String extOf(String n) {
+        if (n == null) return "";
+        int q = n.indexOf('?'); if (q >= 0) n = n.substring(0, q);
+        int d = n.lastIndexOf('.');
+        return d < 0 ? "" : n.substring(d + 1).toLowerCase();
+    }
+
+    private static boolean packExt(String e) { return e.equals("mcpack") || e.equals("mcaddon") || e.equals("mcworld") || e.equals("mctemplate"); }
+
+    private static void logJs(String m) { try { skinJs(new org.json.JSONObject().put("t", "log").put("msg", m).toString()); } catch (Throwable ignored) {} }
+
+    /** Any downloaded thing: skin picture, skin zip, or a Minecraft pack/world. Returns a short human message. */
+    private static String contentHandle(byte[] d, String fname, String srcUrl, int depth) throws Exception {
+        String ext = extOf(fname);
+        String base = fname == null ? "Pack" : fname.replaceAll("\\?.*$", "").replaceAll("\\.[A-Za-z0-9]{2,8}$", "");
+        if (base.isEmpty()) base = "Pack";
+        base = base.replaceAll("[^A-Za-z0-9 _.-]", "_");
+        if (isPng(d)) {
+            int[] r = skinImportBytes(d, fname, 0);
+            if (r[0] == 0) return "That picture is not a Minecraft skin (needs 64x64)";
+            String err = skinPackWrite();
+            return err.isEmpty() ? "Skin imported into Minecraft" : "Skin saved, but: " + err;
+        }
+        if (isZip(d)) {
+            boolean hasManifest = false, hasSkins = false;
+            java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(d));
+            java.util.zip.ZipEntry ze; int c = 0;
+            while ((ze = z.getNextEntry()) != null && c++ < 400) {
+                String n = ze.getName().toLowerCase();
+                if (n.equals("manifest.json") || n.endsWith("/manifest.json")) hasManifest = true;
+                if (n.equals("skins.json") || n.endsWith("/skins.json")) hasSkins = true;
+            }
+            z.close();
+            if (packExt(ext) || hasManifest) {
+                String e2 = packExt(ext) ? ext : "mcpack";
+                File dl = new File(new File(skinStore(), "dl"), base + "." + e2);
+                writeBytes(dl, d);
+                String err = skinFire(dl);
+                return err.isEmpty() ? (hasSkins ? "Skin pack" : "Pack") + " " + base + " sent to Minecraft - wait for its Import message" : "Could not send: " + err;
+            }
+            int[] r = skinImportBytes(d, fname, 0);
+            if (r[0] == 0) return "No skins or pack found inside that zip";
+            String err = skinPackWrite();
+            return err.isEmpty() ? r[0] + " skin(s) imported into Minecraft" : "Skins saved, but: " + err;
+        }
+        // not a file: maybe a web page, look for download links on it
+        if (depth == 0 && srcUrl != null) {
+            String html = new String(d, 0, Math.min(d.length, 2 << 20), "UTF-8");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:href|src|content)=[\"']([^\"']+?\\.(?:mcpack|mcaddon|mcworld|mctemplate)[^\"']*)[\"']", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+            if (!m.find()) m = java.util.regex.Pattern.compile("(?:href|content)=[\"']([^\"']+?\\.(?:png|zip)(?:\\?[^\"']*)?)[\"']", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html);
+            if (m.find()) {
+                String link = new URL(new URL(srcUrl), m.group(1).replace("&amp;", "&")).toString();
+                logJs("Found file on that page, downloading...");
+                String nm = link.substring(link.lastIndexOf('/') + 1);
+                return contentHandle(httpGet(link, null, null), nm, link, 1);
+            }
+        }
+        return "That link has no downloadable Minecraft file";
+    }
+
+    private static void linkAsync(final String url) {
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                logJs("Downloading...");
+                String nm = url.substring(url.lastIndexOf('/') + 1);
+                logJs(contentHandle(httpGet(url, null, null), nm, url, 0));
+            } catch (Throwable t) { logJs("Failed: " + t.getMessage()); }
+        } }).start();
+    }
+
+    // ---- watch the Downloads folder: whatever the player downloads (Chrome, Telegram...) is imported while the game keeps running
+    private static volatile boolean watching;
+    private static Thread watchTh;
+    private static final java.util.HashSet<String> seen = new java.util.HashSet<String>();
+
+    private static void watchSet(boolean on) {
+        try { org.json.JSONObject i = skinIndex(); i.put("watch", on); skinIndexSave(i); } catch (Throwable ignored) {}
+        if (on && !watching) {
+            watching = true;
+            watchTh = new Thread(new Runnable() { @Override public void run() {
+                File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+                boolean first = true;
+                while (watching) {
+                    try {
+                        File[] fs = dir.listFiles();
+                        if (fs != null) {
+                            for (File f : fs) {
+                                if (!f.isFile()) continue;
+                                String e = extOf(f.getName());
+                                if (!(packExt(e) || e.equals("png") || e.equals("zip"))) continue;
+                                String key = f.getName() + "|" + f.lastModified() + "|" + f.length();
+                                if (seen.contains(key)) continue;
+                                seen.add(key);
+                                if (first) continue;   // files that were already there are ignored
+                                if (System.currentTimeMillis() - f.lastModified() < 1500) { seen.remove(key); continue; }   // still being written
+                                if (f.length() < 200 || f.length() > 120L * 1024 * 1024) continue;
+                                try {
+                                    byte[] d = readBytes(f);
+                                    if (e.equals("png") && normSkin(d) == null) continue;
+                                    if (e.equals("zip") && !isZip(d)) continue;
+                                    logJs("New download: " + f.getName());
+                                    logJs(contentHandle(d, f.getName(), null, 1));
+                                } catch (Throwable t) { logJs("Could not import " + f.getName() + ": " + t.getMessage()); }
+                            }
+                        }
+                        first = false;
+                    } catch (Throwable ignored) {}
+                    try { Thread.sleep(2500); } catch (InterruptedException ie) { return; }
+                }
+            } });
+            watchTh.setDaemon(true);
+            watchTh.start();
+        } else if (!on) watching = false;
     }
 
     private static File outDir() {
@@ -1185,7 +1332,7 @@ public final class PhoneOverlay {
             else {
                 if (skipped > 0) msg += skipped + " skipped (custom shape). ";
                 if (!err.isEmpty()) msg += "Saved in Levionic, but could not write to game: " + err;
-                else msg += "Imported " + n + " skin" + (n > 1 ? "s" : "") + " into Levionic. Restart Minecraft to see them.";
+                else msg += "Imported " + n + " skin" + (n > 1 ? "s" : "") + " into Levionic" + ("folder".equals(skinIndex().optString("mode", "live")) ? ". Restart Minecraft to see them." : " and sent to Minecraft.");
             }
             o.put("msg", msg);
             skinJs(o.toString());
@@ -1310,6 +1457,33 @@ public final class PhoneOverlay {
 
     public static final class Bridge {
         private boolean skinPage() { String u = urlOnUi(); return u != null && u.startsWith("https://levi-skins.app"); }
+        @JavascriptInterface public void lvLink(String u) {
+            if (!skinPage() || u == null) return;
+            u = u.trim();
+            if (u.startsWith("http")) linkAsync(u); else logJs("Paste a full link starting with http");
+        }
+        @JavascriptInterface public String lvPaste() {
+            if (!skinPage()) return "";
+            try {
+                final java.util.concurrent.FutureTask<String> ft = new java.util.concurrent.FutureTask<String>(new java.util.concurrent.Callable<String>() { @Override public String call() {
+                    try { android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) { CharSequence s = cm.getPrimaryClip().getItemAt(0).coerceToText(ctx); return s == null ? "" : s.toString(); } } catch (Throwable ignored) {}
+                    return "";
+                } });
+                ui(ft);
+                return ft.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Throwable t) { return ""; }
+        }
+        @JavascriptInterface public void lvSetMode(String m) {
+            if (!skinPage()) return;
+            try { org.json.JSONObject i = skinIndex(); i.put("mode", "folder".equals(m) ? "folder" : "live"); skinIndexSave(i); } catch (Throwable ignored) {}
+        }
+        @JavascriptInterface public void lvWatch(boolean on) { if (skinPage()) watchSet(on); }
+        @JavascriptInterface public String lvOpts() {
+            if (!skinPage()) return "{}";
+            try { org.json.JSONObject i = skinIndex(); File[] t = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).listFiles();
+                return new org.json.JSONObject().put("mode", i.optString("mode", "live")).put("watch", watching).put("dlAccess", t != null).toString(); } catch (Throwable t) { return "{}"; }
+        }
         @JavascriptInterface public String lvList() {
             if (!skinPage()) return "[]";
             try {
