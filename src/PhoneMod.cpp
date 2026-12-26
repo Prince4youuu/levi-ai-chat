@@ -1451,8 +1451,17 @@ public:
       g_vm = context.javaVm();
     }
     using pl::modmenu::ConfigType;
-    const bool ok =
-        pl::modmenu::ModuleBuilder(kModuleId, kModName)
+    bool ok = false;
+    if (kSkinOnly) {   // Levionic: no phone settings at all, just on/off
+      g_mode = 0;
+      ok = pl::modmenu::ModuleBuilder(kModuleId, kModName)
+               .description("Levionic: paint skins on a 3D character, download maps, addons, texture packs and skins from MCPEDL, CurseForge and more, and import them into the running game.")
+               .defaultEnabled(false)
+               .hideInHudEditor(true)
+               .onToggle(onToggle)
+               .registerModule();
+    } else
+        ok = pl::modmenu::ModuleBuilder(kModuleId, kModName)
             .description(kSkinOnly ? "Levionic: build and edit Minecraft skins, import skins from the web (MCPEDL, CurseForge, Skindex...) and install them into the game. Drag the top bar to move it." : kCallOnly ? "Levi Call: friends, voice and 3D video calls, chat and live game-screen sharing in a small floating window. Drag the top bar to move it."
                                : "A floating phone over Minecraft with a real browser and your apps (YouTube, Instagram, ChatGPT...). Drag the top bar to move it.")
             .defaultEnabled(false)
@@ -1470,7 +1479,7 @@ public:
         .moduleId(kModuleId)
         .label(kBtnLabel)
         .behavior(pl::modmenu::ButtonBehavior::Click)
-        .pngIcon(std::span<const unsigned char>(kPhoneIconPng, sizeof(kPhoneIconPng)), true)
+        .pngIcon(kSkinOnly ? std::span<const unsigned char>(kLevionicBtn, kLevionicBtnLen) : std::span<const unsigned char>(kPhoneIconPng, sizeof(kPhoneIconPng)), true)
         .sizeScale(1.0f, 1.0f)
         .styleColors(0x01000000u, 0x30FFFFFFu, 0x01000000u)
         .onEvent([](std::string_view, pl::modmenu::ButtonEvent ev, float) {

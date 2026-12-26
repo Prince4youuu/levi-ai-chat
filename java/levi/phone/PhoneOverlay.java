@@ -334,6 +334,7 @@ public final class PhoneOverlay {
             callOnly = dataDir != null && new File(dataDir, "call_only.flag").exists();
             skinOnly = dataDir != null && new File(dataDir, "skin_only.flag").exists();
             if (!built) build();
+            if (skinOnly) { if (titleTv != null && !onSkinPage() && !webShown) titleTv.setText("Levionic"); if (minBtn != null) minBtn.setVisibility(View.GONE); if (sBtn != null) sBtn.setVisibility(View.GONE); if (homeFrame != null && !webShown) homeFrame.setVisibility(View.GONE); }
             if (callOnly) { if (tbRow != null) tbRow.setVisibility(View.GONE); if (wBtn != null) wBtn.setVisibility(View.GONE); }
             if (skinOnly) { if (tbRow != null) tbRow.setVisibility(View.GONE); if (wBtn != null) wBtn.setVisibility(View.GONE); try { if (skinIndex().optBoolean("watch", true) && !watching) watchSet(true); } catch (Throwable ignored) {} }
             if (bubbleAttached) { wm.removeView(bubble); bubbleAttached = false; }
@@ -343,7 +344,7 @@ public final class PhoneOverlay {
             status = "ready";
             ui(new Runnable() { @Override public void run() { try {
                 ensureWeb();
-                if (skinOnly) { if (!onSkinPage() && !webShown) openSkin(); }
+                if (skinOnly) { if (!onSkinPage() && !webShown) openSkin(); else if (!webShown) showWeb(true); }
                 if (callOnly) { String cu = web != null ? web.getUrl() : null; if (cu == null || !cu.startsWith("https://levi-call.app")) openCall(); }
             } catch (Throwable ignored) {} } });   // warm up the browser so apps open faster
         } catch (Throwable t) {
@@ -488,10 +489,12 @@ public final class PhoneOverlay {
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        bar.addView(button("\u2013", new View.OnClickListener() { @Override public void onClick(View v) { minimize(); } }), wrap(2, 0, 2, 0));
+        minBtn = button("\u2013", new View.OnClickListener() { @Override public void onClick(View v) { minimize(); } });
+        bar.addView(minBtn, wrap(2, 0, 2, 0));
         wBtn = button("W", new View.OnClickListener() { @Override public void onClick(View v) { wallIdx = (wallIdx + 1) % 5; savePrefs(); applyWall(); } });
         bar.addView(wBtn, wrap(2, 0, 2, 0));
-        bar.addView(button("S", new View.OnClickListener() { @Override public void onClick(View v) { cycleSize(); } }), wrap(2, 0, 2, 0));
+        sBtn = button("S", new View.OnClickListener() { @Override public void onClick(View v) { cycleSize(); } });
+        bar.addView(sBtn, wrap(2, 0, 2, 0));
         bar.addView(button("x", new View.OnClickListener() { @Override public void onClick(View v) { doHide(); } }), wrap(2, 0, 2, 0));
         bar.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy; int ox, oy;
@@ -972,6 +975,7 @@ public final class PhoneOverlay {
     /** Called from page JavaScript when a text field gains / loses focus. */
     // ------------------------------------------------------------ Levionic (skin builder / importer)
     private static boolean skinOnly;
+    private static View minBtn, sBtn;
     private static final String SK_BASE = "https://levi-skins.app/";
     private static final String PACK_UUID = "5b1f6c0e-3a6e-4c1d-9a55-2f7d3c9e11a1";
     private static final String MOD_UUID = "c7a2e8d4-81b0-4f3a-b6a9-0d4e5f6a7b82";
