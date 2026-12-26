@@ -55,6 +55,15 @@ button:active{transform:scale(.96)}
 .site .ic{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}
 .note{color:var(--mu);font-size:11px;margin:6px 2px}
 #toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);background:#10203dee;border:1px solid var(--ac);padding:8px 14px;border-radius:14px;font-size:12px;display:none;max-width:90%;text-align:center;z-index:9}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{padding:14px 8px;border-radius:18px;text-align:center;border:1.5px solid var(--line);background:rgba(255,255,255,.07);box-shadow:0 0 12px rgba(255,143,216,.12)}
+.tile i{display:block;font-style:normal;font-size:28px;margin-bottom:4px}.tile b{display:block;font-size:14px}.tile small{color:var(--mu);font-size:11px}
+.tile:active{transform:scale(.96)}
+details.card summary{font-weight:700;color:var(--ac);font-size:13px;list-style:none;padding:2px}
+details.card summary::-webkit-details-marker{display:none}
+details.card summary:after{content:" \25BE";color:var(--mu)}
+.h{display:flex;gap:10px;align-items:center;padding:9px 6px;border-bottom:1px solid rgba(255,255,255,.08)}
+.h:last-child{border:0}.h .ic{font-size:18px}.h .n{flex:1;min-width:0}.h .n b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}.h .n small{color:var(--mu);font-size:11px}
 </style></head><body><div id="app">
 <div id="top"><svg viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><path d="M20 14h10v28h14v10H20z" fill="#fff"/><rect x="38" y="14" width="8" height="8" rx="2" fill="#fff" opacity=".7"/></svg>
 <div><b>Levionic &#127872;</b><small>download &amp; import &#10024; skin studio</small></div><div id="st"></div></div>
@@ -62,45 +71,45 @@ button:active{transform:scale(.96)}
 
 <div class="pg" id="p0">
  <div class="card"><canvas id="gl" style="width:100%;height:370px;border-radius:16px;touch-action:none;display:block;background:radial-gradient(circle at 50% 35%,rgba(120,80,200,.55),rgba(14,8,34,.7));border:1px solid rgba(255,255,255,.12)"></canvas>
-  <div class="note" style="margin:6px 2px 4px;text-align:center">Draw right on the character. Drag the background or use two fingers to turn &amp; zoom.</div>
+  <div class="note" style="margin:6px 2px 4px;text-align:center">Draw on the character. Drag the background to turn.</div>
   <div class="chips" id="t3"></div>
-  <div class="note" style="margin:8px 0 4px">Paint on</div><div class="chips" id="ly"></div>
+  <div class="chips" id="ly" style="margin-top:8px"></div>
   <div class="sw" id="sw"></div>
   <div class="row" style="margin-top:8px"><div id="cur"></div><input type="text" id="hx" style="width:96px" value="#ff4d4d"><button id="un">Undo</button><button id="re">Redo</button><button class="d" id="cl">Clear</button></div>
   <div class="sl">R<input type="range" id="cr" min="0" max="255"></div><div class="sl">G<input type="range" id="cg" min="0" max="255"></div><div class="sl">B<input type="range" id="cb" min="0" max="255"></div>
   <div style="height:10px"></div><input type="text" id="nm" placeholder="Skin name" maxlength="24"><div class="chips" id="mdl" style="margin:8px 0"></div>
   <div class="row"><button class="p" id="sv" style="flex:1">Save to game</button><button id="dl">PNG</button></div></div>
- <div class="card"><h3>Quick builder</h3>
+ <details class="card"><summary>&#127912; Quick builder (make a skin in one tap)</summary><div style="height:8px"></div>
   <div class="bld" id="bld"></div>
   <div class="note" style="margin-top:8px">Hair</div><div class="chips" id="hr"></div>
   <div class="note">Sleeves</div><div class="chips" id="sv2"></div>
-  <div class="row" style="margin-top:9px"><button class="p" id="bb">Build skin</button><button id="bw">Randomize</button></div></div>
- <div class="card"><h3>Pixel detail (2D)</h3>
+  <div class="row" style="margin-top:9px"><button class="p" id="bb">Build skin</button><button id="bw">Randomize</button></div></details>
+ <details class="card"><summary>&#128295; Pixel detail (advanced)</summary><div style="height:8px"></div>
   <div class="chips" id="vw"></div>
   <div class="tools" id="tl"></div>
   <div id="edw"><canvas id="dv"></canvas></div>
-  <div class="note">Zoom</div><div class="chips" id="zm"></div></div>
+  <div class="note">Zoom</div><div class="chips" id="zm"></div></details>
 </div>
 
 <div class="pg" id="p1"><div class="card"><div class="row"><b id="lc">0 skins</b><button style="margin-left:auto" id="ex">Export .mcpack</button></div><div class="note" id="lp"></div></div><div class="grid" id="lib"></div></div>
 
 <div class="pg on" id="p2">
- <div class="card"><h3>&#11015; Download &amp; import</h3>
-  <div class="note" style="margin:0 0 8px">Paste any link: skin picture, skin pack, .mcpack, .mcaddon, .mcworld or a page that has one. Levionic downloads it and hands it to the running game.</div>
-  <input type="text" id="ur" placeholder="https://..."><div class="row" style="margin-top:8px"><button id="pa">Paste</button><button class="p" id="gu" style="flex:1">Download &amp; import</button></div></div>
- <div class="card"><h3>&#127918; Java player skin</h3><div class="row"><input type="text" id="un2" placeholder="Player name" style="flex:1"><button class="p" id="gn">Get</button></div></div>
- <div class="card"><h3>&#128065; Auto-import downloads</h3>
-  <div class="row"><div style="flex:1;font-size:12px">Anything you download in another app (Chrome, Telegram...) lands in Minecraft by itself while the game keeps running.</div><div class="chips" id="wt"></div></div>
-  <div class="note" id="wn"></div></div>
- <div class="card"><h3>&#10024; Activity</h3><div id="feed" class="note" style="font-size:12px;line-height:1.5">Nothing yet.</div></div>
- <div class="card"><h3>&#127760; Find content</h3>
-  <div class="row"><input type="text" id="sq" placeholder="Search (maps, addons, texture packs, skins...)" style="flex:1"></div>
-  <div id="sites" style="margin-top:8px"></div>
-  <div class="note" style="margin-top:6px">MCPEDL categories</div><div class="chips" id="cats"></div>
-  <div class="note">Open a site, tap its download button: <b>everything</b> (.mcpack .mcaddon .mcworld .mctemplate, skins, zips) is sent to the running Minecraft by itself. H = back here. Modrinth is mostly Java content (.jar mods do not work in Bedrock).</div></div>
+ <div class="card"><h3>&#11015; Get something</h3>
+  <input type="text" id="sq" placeholder="What are you looking for? (optional)">
+  <div class="tiles" id="sites" style="margin-top:10px"></div>
+  <div class="note" style="text-align:center">Tap a download button on the site. It goes into Minecraft by itself.</div></div>
+ <div class="card"><h3>&#128279; Paste a link</h3>
+  <div class="row"><input type="text" id="ur" placeholder="https://..." style="flex:1"><button id="pa">Paste</button></div>
+  <button class="p" id="gu" style="width:100%;margin-top:8px">Download &amp; import</button></div>
+ <div class="card"><h3>&#127918; Player skin</h3><div class="row"><input type="text" id="un2" placeholder="Java player name" style="flex:1"><button class="p" id="gn">Get</button></div></div>
+ <div class="note" id="last" style="text-align:center"></div>
 </div>
 
+<div class="pg" id="p4"><div class="card"><div class="row"><b>Download history</b><button class="d" style="margin-left:auto" id="hc">Clear</button></div><div id="hl" style="margin-top:6px"></div></div></div>
 <div class="pg" id="p3">
+ <div class="card"><h3>Auto-import downloads</h3>
+  <div class="row"><div style="flex:1;font-size:12px">Download in Chrome or any app and Levionic puts it in Minecraft for you.</div><div class="chips" id="wt"></div></div>
+  <div class="note" id="wn"></div></div>
  <div class="card"><h3>How it works</h3><div class="note" style="font-size:12px;line-height:1.5">
  1. Build or import skins. They live in the <b>Levionic Skins</b> pack.<br>
  2. Tap <b>Save to game</b>. The pack is written into the game's skin_packs folder.<br>
@@ -110,7 +119,7 @@ button:active{transform:scale(.96)}
  <div class="card"><div class="note">Levionic &middot; made by Prince4youuu</div></div>
 </div>
 </div>
-<nav id="nv"><div class="on"><i>&#11015;</i>Get</div><div><i>&#9998;</i>Editor</div><div><i>&#128218;</i>Skins</div><div><i>&#9881;</i>Info</div></nav>
+<nav id="nv"><div class="on"><i>&#11015;</i>Get</div><div><i>&#9998;</i>Editor</div><div><i>&#128085;</i>My skins</div><div><i>&#128339;</i>History</div><div><i>&#9881;</i>Settings</div></nav>
 <div id="toast"></div></div>
 <script>
 function $(i){return document.getElementById(i)}
@@ -121,8 +130,8 @@ var TOOLS=["Pencil","Eraser","Fill","Picker","Pan"];
 function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(function(){t.style.display='none'},2800)}
 function chips(id,arr,get,set){var el=$(id);el.innerHTML='';arr.forEach(function(a,i){var b=document.createElement('span');b.textContent=Array.isArray(a)?a[0]:a;b.className=get()===i?'on':'';b.onclick=function(){set(i);chips(id,arr,get,set)};el.appendChild(b)})}
 /* tabs */
-var PG=['p2','p0','p1','p3'];
-[].forEach.call($('nv').children,function(d,i){d.onclick=function(){[].forEach.call($('nv').children,function(x,j){x.className=i===j?'on':''});for(var k=0;k<4;k++)$(PG[k]).className='pg'+(PG[k]===PG[i]?' on':'');if(i===2)loadLib();if(i===3)info();if(i===1){layout();layout3();pvUpdate()}}});
+var PG=['p2','p0','p1','p4','p3'];
+[].forEach.call($('nv').children,function(d,i){d.onclick=function(){[].forEach.call($('nv').children,function(x,j){x.className=i===j?'on':''});PG.forEach(function(id){$(id).className='pg'+(id===PG[i]?' on':'')});var id=PG[i];$('pages').scrollTop=0;if(id==='p1')loadLib();if(id==='p3')info();if(id==='p4')loadHist();if(id==='p0'){layout();layout3();pvUpdate()}}});
 /* ---------- skin data helpers ---------- */
 function hex(c){return '#'+c.map(function(v){return ('0'+v.toString(16)).slice(-2)}).join('')}
 function parse(h){h=h.replace('#','');if(h.length===3)h=h.replace(/./g,'$&$&');var n=parseInt(h,16);if(isNaN(n)||h.length!==6)return null;return [n>>16&255,n>>8&255,n&255]}
@@ -155,7 +164,7 @@ function build(){
   box(40,16,4,12,4,{top:shade(T,.08),up:T,low:S,bot:S},sl);box(32,48,4,12,4,{top:shade(T,.08),up:T,low:S,bot:S},sl);
   if(slvS){rect(44,20,4,0,T)}
   box(0,16,4,12,4,{top:shade(P,.08),up:P,low:O,bot:shade(O,-.2)},10);box(16,48,4,12,4,{top:shade(P,.08),up:P,low:O,bot:shade(O,-.2)},10);
-  refresh();toast('Built! Fine-tune it in the pixel editor below.')}
+  refresh();if(window.__ready)toast('Skin built! Paint on it to tweak.')}
 $('bb').onclick=function(){build();save()};
 function rnd(a){return a[Math.floor(Math.random()*a.length)]}
 $('bw').onclick=function(){
@@ -244,17 +253,25 @@ function lp(){var r=call('lvInfo');try{r=JSON.parse(r);return r.path?'Pack folde
 $('ex').onclick=function(){toast(call('lvExport')||'Export failed')};
 var mode=0;
 function info(){var o;try{o=JSON.parse(call('lvOpts')||'{}')}catch(e){o={}}mode=o.mode==='folder'?1:0;chips('md',["Live (no restart)","Folder (restart)"],function(){return mode},function(i){mode=i;call('lvSetMode',i?'folder':'live')});var r=call('lvInfo'),t='';try{r=JSON.parse(r);t='Game folder: '+(r.path||'not found')+'\nSkins in pack: '+r.count+'\nPack version: '+r.ver+(r.note?'\n'+r.note:'')}catch(e){t='Run this inside LeviLauncher to see details.'}$('inf').textContent=t}
-function status(){var r=call('lvInfo');try{r=JSON.parse(r);$('st').textContent=r.count+' in pack'}catch(e){}}
+function status(){var r=call('lvInfo');try{r=JSON.parse(r);$('st').textContent=r.count!=null?r.count+' in pack':''}catch(e){}}
 /* ---------- get skins ---------- */
 var SRC=[["MCPEDL","Maps, addons, texture packs, skins","#f59e0b","&#128230;",function(q){return q?'https://mcpedl.com/?s='+encodeURIComponent(q):'https://mcpedl.com/'}],
  ["CurseForge","Bedrock addons, maps, packs","#f97316","&#128293;",function(q){return q?'https://www.curseforge.com/minecraft-bedrock/search?search='+encodeURIComponent(q):'https://www.curseforge.com/minecraft-bedrock'}],
  ["Modrinth","Mods, packs, shaders","#22c55e","&#127807;",function(q){return q?'https://modrinth.com/mods?q='+encodeURIComponent(q):'https://modrinth.com/'}],
  ["The Skindex","Skins","#16a34a","&#127917;",function(q){return q?'https://www.minecraftskins.com/search/skin/'+encodeURIComponent(q)+'/1/':'https://www.minecraftskins.com/'}],
  ["Planet Minecraft","Maps, skins, packs","#3b82f6","&#127757;",function(q){return q?'https://www.planetminecraft.com/resources/?keywords='+encodeURIComponent(q):'https://www.planetminecraft.com/'}]];
-SRC.forEach(function(x){var d=document.createElement('div');d.className='site';d.innerHTML='<div class="ic" style="background:'+x[2]+'33">'+x[3]+'</div><div><b>'+x[0]+'</b><small>'+x[1]+'</small></div>';d.onclick=function(){call('lvOpen',x[4]($('sq').value.trim()))};$('sites').appendChild(d)});
-[["Maps","maps"],["Addons","mods"],["Texture packs","texture-packs"],["Skins","skins"],["Seeds","seeds"]].forEach(function(c){var b=document.createElement('span');b.textContent=c[0];b.onclick=function(){call('lvOpen','https://mcpedl.com/category/'+c[1]+'/')};$('cats').appendChild(b)});
+SRC=SRC.filter(function(x){return x[0]!=='Planet Minecraft'});
+var SUB={"MCPEDL":"Maps, addons, packs","CurseForge":"Addons & packs","Modrinth":"Packs & mods","The Skindex":"Skins"};
+SRC.forEach(function(x){var d=document.createElement('div');d.className='tile';d.innerHTML='<i>'+x[3]+'</i><b>'+x[0]+'</b><small>'+SUB[x[0]]+'</small>';d.onclick=function(){call('lvOpen',x[4]($('sq').value.trim()))};$('sites').appendChild(d)});
 var feed=[];
-function addFeed(m){feed.unshift(m);feed=feed.slice(0,8);$('feed').innerHTML=feed.map(function(x){return '&#8226; '+x.replace(/</g,'&lt;')}).join('<br>')}
+function addFeed(m){$('last').textContent=m;if($('p4').className.indexOf('on')>0)loadHist()}
+function ago(t){var m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago'}
+function loadHist(){var a=[];try{a=JSON.parse(call('lvHistory')||'[]')}catch(e){}var el=$('hl');el.innerHTML='';
+  if(!a.length){el.innerHTML='<div class="note" style="text-align:center;padding:18px">Nothing downloaded yet.</div>';return}
+  a.forEach(function(h){var d=document.createElement('div');d.className='h';d.innerHTML='<div class="ic">'+(h.ok?'&#9989;':'&#10060;')+'</div><div class="n"><b></b><small></small></div>';
+    d.querySelector('b').textContent=h.name;d.querySelector('small').textContent=h.msg+' \u00b7 '+ago(h.t);
+    if(h.file){var b=document.createElement('button');b.textContent='Import again';b.onclick=function(){toast(call('lvReimport',h.file)||'Sent');setTimeout(loadHist,600)};d.appendChild(b)}el.appendChild(d)})}
+$('hc').onclick=function(){call('lvHistClear');loadHist()};
 $('gn').onclick=function(){var n=$('un2').value.trim();if(!n)return toast('Type a player name');addFeed('Looking up '+n+'...');call('lvFetchName',n)};
 $('gu').onclick=function(){var u=$('ur').value.trim();if(!/^https?:\/\//.test(u))return toast('Paste a full link');addFeed('Starting...');call('lvLink',u);$('ur').value=''};
 $('pa').onclick=function(){var t=call('lvPaste');if(t)$('ur').value=t.trim();else toast('Clipboard is empty')};
@@ -353,4 +370,4 @@ glc.addEventListener('pointerup',up3);glc.addEventListener('pointercancel',up3);
 window.addEventListener('resize',layout3);
 window.addEventListener('resize',layout);
 layout();layout3();buildGeo();pvUpdate();status();
-</script></body></html>
+window.__ready=1;</script></body></html>

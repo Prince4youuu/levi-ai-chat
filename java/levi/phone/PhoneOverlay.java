@@ -1182,6 +1182,7 @@ public final class PhoneOverlay {
                     i.setComponent(new android.content.ComponentName(a.getPackageName(), a.getClass().getName()));
                     i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                     a.startActivity(i);
+                    if (skinOnly && !onSkinPage()) openSkin();   // leave the heavy website so the game stays smooth
                 } catch (Throwable t) { toast("Send to Minecraft failed: " + t); }
             } });
             return "";
@@ -1196,6 +1197,28 @@ public final class PhoneOverlay {
     }
 
     private static boolean packExt(String e) { return e.equals("mcpack") || e.equals("mcaddon") || e.equals("mcworld") || e.equals("mctemplate"); }
+
+
+    private static final Object histLock = new Object();
+    private static boolean isFail(String m) {
+        if (m == null) return true;
+        return m.startsWith("Could not") || m.startsWith("Download failed") || m.startsWith("Failed") || m.startsWith("That ") || m.startsWith("No ") || m.startsWith("Big file") || m.contains("saved, but") || m.startsWith("Unsupported");
+    }
+    private static void histAdd(String name, String msg, String file) {
+        try {
+            synchronized (histLock) {
+                File f = new File(skinStore(), "history.json");
+                org.json.JSONArray a = f.exists() ? new org.json.JSONArray(readAll(f)) : new org.json.JSONArray();
+                org.json.JSONArray n = new org.json.JSONArray();
+                org.json.JSONObject e = new org.json.JSONObject().put("t", System.currentTimeMillis()).put("name", name == null ? "Download" : name).put("msg", msg).put("ok", !isFail(msg));
+                if (file != null) e.put("file", file);
+                n.put(e);
+                for (int i = 0; i < a.length() && i < 59; i++) n.put(a.get(i));
+                writeBytes(f, n.toString().getBytes("UTF-8"));
+            }
+        } catch (Throwable ignored) {}
+    }
+    private static void report(String name, String msg, String file) { histAdd(name, msg, file); logJs(msg); }
 
     private static void logJs(String m) { try { skinJs(new org.json.JSONObject().put("t", "log").put("msg", m).toString()); } catch (Throwable ignored) {} }
 
@@ -1226,7 +1249,7 @@ public final class PhoneOverlay {
                 File dl = new File(new File(skinStore(), "dl"), base + "." + e2);
                 writeBytes(dl, d);
                 String err = skinFire(dl);
-                return err.isEmpty() ? (hasSkins ? "Skin pack" : "Pack") + " " + base + " sent to Minecraft - wait for its Import message" : "Could not send: " + err;
+                return err.isEmpty() ? "Sent to Minecraft" : "Could not send: " + err;
             }
             int[] r = skinImportBytes(d, fname, 0);
             if (r[0] == 0) return "No skins or pack found inside that zip";
@@ -1253,8 +1276,9 @@ public final class PhoneOverlay {
             try {
                 logJs("Downloading...");
                 String nm = url.substring(url.lastIndexOf('/') + 1);
-                logJs(contentHandle(httpGet(url, null, null), nm, url, 0));
-            } catch (Throwable t) { logJs("Failed: " + t.getMessage()); }
+                if (nm.length() > 40 || nm.isEmpty()) nm = "link";
+                report(nm, contentHandle(httpGet(url, null, null), nm, url, 0), null);
+            } catch (Throwable t) { report("link", "Failed: " + t.getMessage(), null); }
         } }).start();
     }
 
@@ -1288,9 +1312,8 @@ public final class PhoneOverlay {
                                     byte[] d = readBytes(f);
                                     if (e.equals("png") && normSkin(d) == null) continue;
                                     if (e.equals("zip") && !isZip(d)) continue;
-                                    logJs("New download: " + f.getName());
-                                    logJs(contentHandle(d, f.getName(), null, 1));
-                                } catch (Throwable t) { logJs("Could not import " + f.getName() + ": " + t.getMessage()); }
+                                    report(f.getName(), contentHandle(d, f.getName(), null, 1), null);
+                                } catch (Throwable t) { report(f.getName(), "Could not import: " + t.getMessage(), null); }
                             }
                         }
                         first = false;
@@ -1342,15 +1365,15 @@ public final class PhoneOverlay {
                 String e = extOf(fname);
                 if (packExt(e)) {
                     String err = skinFire(dl);
-                    logJs(err.isEmpty() ? fname + " sent to Minecraft. Wait for its Import message." : "Could not send: " + err);
+                    report(fname, err.isEmpty() ? "Sent to Minecraft" : "Could not send: " + err, fname);
                 } else if (e.equals("jar")) {
-                    logJs("That is a Java mod (.jar). Bedrock cannot use it.");
+                    report(fname, "That is a Java mod (.jar). Bedrock cannot use it.", null);
                 } else if (dl.length() > (60L << 20)) {
-                    logJs("Big file with an unknown type, not imported: " + fname);
+                    report(fname, "Big file with an unknown type, not imported", null);
                 } else {
-                    logJs(contentHandle(readBytes(dl), fname, null, 1));
+                    report(fname, contentHandle(readBytes(dl), fname, null, 1), fname);
                 }
-            } catch (Throwable t) { logJs("Download failed: " + t.getMessage()); }
+            } catch (Throwable t) { report(fname0, "Download failed: " + t.getMessage(), null); }
         } }).start();
     }
 
@@ -1387,6 +1410,7 @@ public final class PhoneOverlay {
                 else msg += "Imported " + n + " skin" + (n > 1 ? "s" : "") + " into Levionic" + ("folder".equals(skinIndex().optString("mode", "live")) ? ". Restart Minecraft to see them." : " and sent to Minecraft.");
             }
             o.put("msg", msg);
+            histAdd("Skin", msg, null);
             skinJs(o.toString());
         } catch (Throwable ignored) {}
     }
@@ -1515,6 +1539,22 @@ public final class PhoneOverlay {
                 try { if (tbRow != null) tbRow.setVisibility(View.VISIBLE); applyUa(false); titleTv.setText("Levionic"); urlBox.setText(url); web.loadUrl(url); toast("Tap a download button. It imports itself. H = back to Levionic"); }
                 catch (Throwable t) { toast("Open failed: " + t); }
             } });
+        }
+        @JavascriptInterface public String lvHistory() {
+            if (!skinPage()) return "[]";
+            try { File f = new File(skinStore(), "history.json"); return f.exists() ? readAll(f) : "[]"; } catch (Throwable t) { return "[]"; }
+        }
+        @JavascriptInterface public void lvHistClear() {
+            if (!skinPage()) return;
+            try { new File(skinStore(), "history.json").delete(); } catch (Throwable ignored) {}
+        }
+        @JavascriptInterface public String lvReimport(String name) {
+            if (!skinPage() || name == null || !name.matches("[A-Za-z0-9 _.()-]{1,80}")) return "Not allowed";
+            File f = new File(new File(skinStore(), "dl"), name);
+            if (!f.isFile()) return "The file is gone";
+            String err = skinFire(f);
+            histAdd(name, err.isEmpty() ? "Sent to Minecraft again" : "Could not send: " + err, name);
+            return err.isEmpty() ? "Sent to Minecraft" : err;
         }
         @JavascriptInterface public void lvLink(String u) {
             if (!skinPage() || u == null) return;
