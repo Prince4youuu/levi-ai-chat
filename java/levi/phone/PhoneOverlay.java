@@ -985,6 +985,7 @@ public final class PhoneOverlay {
             if (zoomBox != null) zoomBox.setVisibility(View.GONE);
             titleTv.setText("Levionic");
             urlBox.setText("");
+            if (tbRow != null) tbRow.setVisibility(View.GONE);
             web.loadDataWithBaseURL(SK_BASE, readAll(f), "text/html", "UTF-8", SK_BASE);
         } catch (Throwable t) { toast("Levionic error: " + t); }
     }
@@ -1302,6 +1303,57 @@ public final class PhoneOverlay {
         } else if (!on) watching = false;
     }
 
+
+    private static void skinNav(final boolean external) {
+        ui(new Runnable() { @Override public void run() { if (tbRow != null) tbRow.setVisibility(external ? View.VISIBLE : View.GONE); } });
+    }
+
+    private static void httpToFile(String url, String ua, String cookie, File out) throws Exception {
+        String cur = url;
+        for (int hop = 0; hop < 8; hop++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(40000);
+            c.setRequestProperty("User-Agent", ua != null ? ua : UA);
+            if (cookie != null && hop == 0) c.setRequestProperty("Cookie", cookie);
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400 && c.getHeaderField("Location") != null) { cur = new URL(new URL(cur), c.getHeaderField("Location")).toString(); continue; }
+            if (code != 200) throw new java.io.IOException("HTTP " + code);
+            File p = out.getParentFile(); if (p != null) p.mkdirs();
+            InputStream in = c.getInputStream();
+            FileOutputStream o = new FileOutputStream(out);
+            try {
+                byte[] buf = new byte[32768]; int n; long tot = 0, last = 0;
+                while ((n = in.read(buf)) > 0) { o.write(buf, 0, n); tot += n; if (tot - last > 8L * 1024 * 1024) { last = tot; logJs("Downloaded " + (tot >> 20) + " MB..."); } if (tot > 600L * 1024 * 1024) throw new java.io.IOException("file too big"); }
+            } finally { in.close(); o.close(); }
+            return;
+        }
+        throw new java.io.IOException("too many redirects");
+    }
+
+    /** a download started inside Levionic's site browser: save it, then hand it to Minecraft / the skin library */
+    private static void dlAsync(final String url, final String ua, final String cookie, final String fname0) {
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                String fname = fname0 == null || fname0.isEmpty() ? "download.bin" : fname0.replaceAll("[^A-Za-z0-9 _.()-]", "_");
+                File dl = new File(new File(skinStore(), "dl"), fname);
+                httpToFile(url, ua, cookie, dl);
+                String e = extOf(fname);
+                if (packExt(e)) {
+                    String err = skinFire(dl);
+                    logJs(err.isEmpty() ? fname + " sent to Minecraft. Wait for its Import message." : "Could not send: " + err);
+                } else if (e.equals("jar")) {
+                    logJs("That is a Java mod (.jar). Bedrock cannot use it.");
+                } else if (dl.length() > (60L << 20)) {
+                    logJs("Big file with an unknown type, not imported: " + fname);
+                } else {
+                    logJs(contentHandle(readBytes(dl), fname, null, 1));
+                }
+            } catch (Throwable t) { logJs("Download failed: " + t.getMessage()); }
+        } }).start();
+    }
+
     private static File outDir() {
         try {
             File d = new File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Levionic");
@@ -1457,6 +1509,13 @@ public final class PhoneOverlay {
 
     public static final class Bridge {
         private boolean skinPage() { String u = urlOnUi(); return u != null && u.startsWith("https://levi-skins.app"); }
+        @JavascriptInterface public void lvOpen(final String url) {
+            if (!skinPage() || url == null || !url.startsWith("https://")) return;
+            ui(new Runnable() { @Override public void run() {
+                try { if (tbRow != null) tbRow.setVisibility(View.VISIBLE); applyUa(false); titleTv.setText("Levionic"); urlBox.setText(url); web.loadUrl(url); toast("Tap a download button. It imports itself. H = back to Levionic"); }
+                catch (Throwable t) { toast("Open failed: " + t); }
+            } });
+        }
         @JavascriptInterface public void lvLink(String u) {
             if (!skinPage() || u == null) return;
             u = u.trim();
@@ -2327,12 +2386,9 @@ public final class PhoneOverlay {
                 try {
                     if (skinOnly) {
                         String lfn = android.webkit.URLUtil.guessFileName(url, cd, mime);
-                        String ll = lfn == null ? "" : lfn.toLowerCase();
-                        if (ll.endsWith(".png") || ll.endsWith(".mcpack") || ll.endsWith(".mcaddon") || ll.endsWith(".zip") || (mime != null && (mime.contains("png") || mime.contains("zip")))) {
-                            toast("Importing " + lfn + " ...");
-                            skinImportAsync(url, ua, CookieManager.getInstance().getCookie(url), lfn);
-                            return;
-                        }
+                        toast("Importing " + lfn + " ...");
+                        dlAsync(url, ua, CookieManager.getInstance().getCookie(url), lfn);
+                        return;
                     }
                     String fn = android.webkit.URLUtil.guessFileName(url, cd, mime);
                     android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url));

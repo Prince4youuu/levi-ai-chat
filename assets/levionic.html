@@ -2,7 +2,6 @@
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Levionic</title>
-<script src="https://cdn.jsdelivr.net/npm/skinview3d@3/bundles/skinview3d.bundle.js"></script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{--bg:transparent;--card:rgba(255,255,255,.07);--line:rgba(255,140,214,.55);--ac:#ff8fd8;--ac2:#7dd3fc;--tx:#fdf2ff;--mu:#c9b6e8}
@@ -62,23 +61,24 @@ button:active{transform:scale(.96)}
 <div id="pages">
 
 <div class="pg" id="p0">
- <div class="card"><div id="pv"><canvas id="v3" width="236" height="300"></canvas><canvas id="v2" width="118" height="150"></canvas>
-  <div id="pvr"><input type="text" id="nm" placeholder="Skin name" maxlength="24">
-   <div class="chips" id="mdl"></div>
-   <button class="p" id="sv">Save to game</button>
-   <button id="dl">Save PNG to Downloads</button></div></div></div>
+ <div class="card"><canvas id="gl" style="width:100%;height:370px;border-radius:16px;touch-action:none;display:block;background:radial-gradient(circle at 50% 35%,rgba(120,80,200,.55),rgba(14,8,34,.7));border:1px solid rgba(255,255,255,.12)"></canvas>
+  <div class="note" style="margin:6px 2px 4px;text-align:center">Draw right on the character. Drag the background or use two fingers to turn &amp; zoom.</div>
+  <div class="chips" id="t3"></div>
+  <div class="note" style="margin:8px 0 4px">Paint on</div><div class="chips" id="ly"></div>
+  <div class="sw" id="sw"></div>
+  <div class="row" style="margin-top:8px"><div id="cur"></div><input type="text" id="hx" style="width:96px" value="#ff4d4d"><button id="un">Undo</button><button id="re">Redo</button><button class="d" id="cl">Clear</button></div>
+  <div class="sl">R<input type="range" id="cr" min="0" max="255"></div><div class="sl">G<input type="range" id="cg" min="0" max="255"></div><div class="sl">B<input type="range" id="cb" min="0" max="255"></div>
+  <div style="height:10px"></div><input type="text" id="nm" placeholder="Skin name" maxlength="24"><div class="chips" id="mdl" style="margin:8px 0"></div>
+  <div class="row"><button class="p" id="sv" style="flex:1">Save to game</button><button id="dl">PNG</button></div></div>
  <div class="card"><h3>Quick builder</h3>
   <div class="bld" id="bld"></div>
   <div class="note" style="margin-top:8px">Hair</div><div class="chips" id="hr"></div>
   <div class="note">Sleeves</div><div class="chips" id="sv2"></div>
   <div class="row" style="margin-top:9px"><button class="p" id="bb">Build skin</button><button id="bw">Randomize</button></div></div>
- <div class="card"><h3>Pixel editor</h3>
+ <div class="card"><h3>Pixel detail (2D)</h3>
   <div class="chips" id="vw"></div>
   <div class="tools" id="tl"></div>
   <div id="edw"><canvas id="dv"></canvas></div>
-  <div class="sw" id="sw"></div>
-  <div class="row" style="margin-top:8px"><div id="cur"></div><input type="text" id="hx" style="width:96px" value="#ff4d4d"><button id="un">Undo</button><button id="re">Redo</button><button class="d" id="cl">Clear</button></div>
-  <div class="sl">R<input type="range" id="cr" min="0" max="255"></div><div class="sl">G<input type="range" id="cg" min="0" max="255"></div><div class="sl">B<input type="range" id="cb" min="0" max="255"></div>
   <div class="note">Zoom</div><div class="chips" id="zm"></div></div>
 </div>
 
@@ -93,7 +93,11 @@ button:active{transform:scale(.96)}
   <div class="row"><div style="flex:1;font-size:12px">Anything you download in another app (Chrome, Telegram...) lands in Minecraft by itself while the game keeps running.</div><div class="chips" id="wt"></div></div>
   <div class="note" id="wn"></div></div>
  <div class="card"><h3>&#10024; Activity</h3><div id="feed" class="note" style="font-size:12px;line-height:1.5">Nothing yet.</div></div>
- <div class="card"><div class="note" style="font-size:11px">Skin ideas: The Skindex, MCPEDL, CurseForge, Planet Minecraft, NameMC.</div></div>
+ <div class="card"><h3>&#127760; Find content</h3>
+  <div class="row"><input type="text" id="sq" placeholder="Search (maps, addons, texture packs, skins...)" style="flex:1"></div>
+  <div id="sites" style="margin-top:8px"></div>
+  <div class="note" style="margin-top:6px">MCPEDL categories</div><div class="chips" id="cats"></div>
+  <div class="note">Open a site, tap its download button: <b>everything</b> (.mcpack .mcaddon .mcworld .mctemplate, skins, zips) is sent to the running Minecraft by itself. H = back here. Modrinth is mostly Java content (.jar mods do not work in Bedrock).</div></div>
 </div>
 
 <div class="pg" id="p3">
@@ -111,14 +115,14 @@ button:active{transform:scale(.96)}
 <script>
 function $(i){return document.getElementById(i)}
 var N=window.LeviPhone,sk=document.createElement('canvas');sk.width=sk.height=64;var sx=sk.getContext('2d');
-var dv=$('dv'),dx=dv.getContext('2d'),slim=false,curId='',tool=0,col=[255,77,77],zoom=1,view=0,undo=[],redo=[],viewer=null,lib=[];
+var dv=$('dv'),dx=dv.getContext('2d'),slim=false,curId='',tool=0,col=[255,77,77],zoom=1,view=0,undo=[],redo=[],lib=[];
 var VIEWS=[["Full",0,0,64,64],["Head",0,0,64,16],["Body & limbs",0,16,64,48]];
 var TOOLS=["Pencil","Eraser","Fill","Picker","Pan"];
 function toast(m){var t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(function(){t.style.display='none'},2800)}
 function chips(id,arr,get,set){var el=$(id);el.innerHTML='';arr.forEach(function(a,i){var b=document.createElement('span');b.textContent=Array.isArray(a)?a[0]:a;b.className=get()===i?'on':'';b.onclick=function(){set(i);chips(id,arr,get,set)};el.appendChild(b)})}
 /* tabs */
 var PG=['p2','p0','p1','p3'];
-[].forEach.call($('nv').children,function(d,i){d.onclick=function(){[].forEach.call($('nv').children,function(x,j){x.className=i===j?'on':''});for(var k=0;k<4;k++)$(PG[k]).className='pg'+(PG[k]===PG[i]?' on':'');if(i===2)loadLib();if(i===3)info();if(i===1){layout();pvUpdate()}}});
+[].forEach.call($('nv').children,function(d,i){d.onclick=function(){[].forEach.call($('nv').children,function(x,j){x.className=i===j?'on':''});for(var k=0;k<4;k++)$(PG[k]).className='pg'+(PG[k]===PG[i]?' on':'');if(i===2)loadLib();if(i===3)info();if(i===1){layout();layout3();pvUpdate()}}});
 /* ---------- skin data helpers ---------- */
 function hex(c){return '#'+c.map(function(v){return ('0'+v.toString(16)).slice(-2)}).join('')}
 function parse(h){h=h.replace('#','');if(h.length===3)h=h.replace(/./g,'$&$&');var n=parseInt(h,16);if(isNaN(n)||h.length!==6)return null;return [n>>16&255,n>>8&255,n&255]}
@@ -208,11 +212,7 @@ function front(c,img,s,ox,oy,sl){ // draw a body from the front
   d(20,20,8,12,4,8);d(20,36,8,12,4,8);
   d(44,20,aw,12,4-aw,8);d(44,36,aw,12,4-aw,8);d(36,52,aw,12,12,8);d(52,52,aw,12,12,8);
   d(8,8,8,8,4,0);d(40,8,8,8,4,0)}
-function pvUpdate(){
-  var url=sk.toDataURL();
-  if(window.skinview3d){try{if(!viewer){viewer=new skinview3d.SkinViewer({canvas:$('v3'),width:118,height:150});viewer.zoom=.85;viewer.fov=40;viewer.autoRotate=true;viewer.autoRotateSpeed=.7;viewer.animation=new skinview3d.IdleAnimation();try{viewer.controls.enableZoom=false;viewer.controls.enablePan=false}catch(e){}}
-    viewer.loadSkin(url,{model:slim?'slim':'default'});$('v3').style.display='block';$('v2').style.display='none';return}catch(e){}}
-  var c=$('v2').getContext('2d');c.imageSmoothingEnabled=false;c.clearRect(0,0,118,150);front(c,sk,6,118/2-24,12,slim);$('v3').style.display='none';$('v2').style.display='block'}
+function pvUpdate(){texDirty=true;if(slim!==builtSlim)buildGeo();need()}
 function saveDraft(){try{localStorage.setItem('lvD',sk.toDataURL());localStorage.setItem('lvM',slim?'1':'0');localStorage.setItem('lvN',$('nm').value)}catch(e){}}
 $('nm').oninput=saveDraft;
 function loadImg(url,cb){var im=new Image();im.onload=function(){snap();sx.clearRect(0,0,64,64);if(im.width===64&&im.height===32){sx.drawImage(im,0,0);sx.drawImage(sk,0,16,16,16,16,48,16,16);sx.drawImage(sk,40,16,16,16,32,48,16,16)}else sx.drawImage(im,0,0,64,64);cb&&cb()};im.src=url}
@@ -246,6 +246,13 @@ var mode=0;
 function info(){var o;try{o=JSON.parse(call('lvOpts')||'{}')}catch(e){o={}}mode=o.mode==='folder'?1:0;chips('md',["Live (no restart)","Folder (restart)"],function(){return mode},function(i){mode=i;call('lvSetMode',i?'folder':'live')});var r=call('lvInfo'),t='';try{r=JSON.parse(r);t='Game folder: '+(r.path||'not found')+'\nSkins in pack: '+r.count+'\nPack version: '+r.ver+(r.note?'\n'+r.note:'')}catch(e){t='Run this inside LeviLauncher to see details.'}$('inf').textContent=t}
 function status(){var r=call('lvInfo');try{r=JSON.parse(r);$('st').textContent=r.count+' in pack'}catch(e){}}
 /* ---------- get skins ---------- */
+var SRC=[["MCPEDL","Maps, addons, texture packs, skins","#f59e0b","&#128230;",function(q){return q?'https://mcpedl.com/?s='+encodeURIComponent(q):'https://mcpedl.com/'}],
+ ["CurseForge","Bedrock addons, maps, packs","#f97316","&#128293;",function(q){return q?'https://www.curseforge.com/minecraft-bedrock/search?search='+encodeURIComponent(q):'https://www.curseforge.com/minecraft-bedrock'}],
+ ["Modrinth","Mods, packs, shaders","#22c55e","&#127807;",function(q){return q?'https://modrinth.com/mods?q='+encodeURIComponent(q):'https://modrinth.com/'}],
+ ["The Skindex","Skins","#16a34a","&#127917;",function(q){return q?'https://www.minecraftskins.com/search/skin/'+encodeURIComponent(q)+'/1/':'https://www.minecraftskins.com/'}],
+ ["Planet Minecraft","Maps, skins, packs","#3b82f6","&#127757;",function(q){return q?'https://www.planetminecraft.com/resources/?keywords='+encodeURIComponent(q):'https://www.planetminecraft.com/'}]];
+SRC.forEach(function(x){var d=document.createElement('div');d.className='site';d.innerHTML='<div class="ic" style="background:'+x[2]+'33">'+x[3]+'</div><div><b>'+x[0]+'</b><small>'+x[1]+'</small></div>';d.onclick=function(){call('lvOpen',x[4]($('sq').value.trim()))};$('sites').appendChild(d)});
+[["Maps","maps"],["Addons","mods"],["Texture packs","texture-packs"],["Skins","skins"],["Seeds","seeds"]].forEach(function(c){var b=document.createElement('span');b.textContent=c[0];b.onclick=function(){call('lvOpen','https://mcpedl.com/category/'+c[1]+'/')};$('cats').appendChild(b)});
 var feed=[];
 function addFeed(m){feed.unshift(m);feed=feed.slice(0,8);$('feed').innerHTML=feed.map(function(x){return '&#8226; '+x.replace(/</g,'&lt;')}).join('<br>')}
 $('gn').onclick=function(){var n=$('un2').value.trim();if(!n)return toast('Type a player name');addFeed('Looking up '+n+'...');call('lvFetchName',n)};
@@ -260,7 +267,90 @@ window.__lv=function(j){try{var o=typeof j==='string'?JSON.parse(j):j}catch(e){r
   if(o.t==='imp'){addFeed(o.msg||'Imported');toast(o.n?('Imported '+o.n+' skin'+(o.n>1?'s':'')+' into Levionic'):(o.msg||'No skin found in that file'));status();if($('p1').className.indexOf('on')>0)loadLib()}
   else if(o.t==='msg')toast(o.msg)};
 try{mode=JSON.parse(call('lvOpts')||'{}').mode==='folder'?1:0}catch(e){}
+/* ---------- 3D paint-on-character ---------- */
+var gl=null,glc=$('gl'),prog,buf,nVert=0,nBase=0,faces=[],tex,texDirty=true,builtSlim=null,rq=0,T3=["Paint","Erase","Fill","Pick","Rotate"],tool3=0,layer=0;
+var cam={yaw:.55,pitch:.12,dist:46},TGT=[0,16,0],FOV=.6;
+try{gl=glc.getContext('webgl',{antialias:true})||glc.getContext('experimental-webgl')}catch(e){}
+function sh(t,src){var o=gl.createShader(t);gl.shaderSource(o,src);gl.compileShader(o);return o}
+if(gl){
+  prog=gl.createProgram();
+  gl.attachShader(prog,sh(gl.VERTEX_SHADER,'attribute vec3 p;attribute vec2 t;attribute float s;uniform mat4 m;varying vec2 vt;varying float vs;void main(){gl_Position=m*vec4(p,1.);vt=t;vs=s;}'));
+  gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,'precision mediump float;uniform sampler2D k;uniform float ub;varying vec2 vt;varying float vs;void main(){vec4 c=texture2D(k,vt);if(c.a<.05){if(ub>.5){gl_FragColor=vec4(vec3(.55,.5,.7)*vs,1.);return;}discard;}gl_FragColor=vec4(c.rgb*vs,1.);}'));
+  gl.linkProgram(prog);gl.useProgram(prog);buf=gl.createBuffer();tex=gl.createTexture();
+  gl.enable(gl.DEPTH_TEST);
+}else{glc.style.display='none'}
+function v3(a,b){return [a[0]+b[0],a[1]+b[1],a[2]+b[2]]}
+function vs_(a,k){return [a[0]*k,a[1]*k,a[2]*k]}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+function crs(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function nrm(a){var l=Math.sqrt(dot(a,a))||1;return [a[0]/l,a[1]/l,a[2]/l]}
+function buildGeo(){
+  if(!gl)return;builtSlim=slim;faces=[];var aw=slim?3:4;
+  var P=[[0,28,0,8,8,8,[0,0],[32,0],.5],[0,18,0,8,12,4,[16,16],[16,32],.25],[-(4+aw/2),18,0,aw,12,4,[40,16],[40,32],.25],[4+aw/2,18,0,aw,12,4,[32,48],[48,48],.25],[-2,6,0,4,12,4,[0,16],[0,32],.25],[2,6,0,4,12,4,[16,48],[0,48],.25]];
+  [0,1].forEach(function(L){P.forEach(function(q){
+    var w=q[3],h=q[4],d=q[5],o=q[6+L],inf=L?q[8]:0,hx=w/2+inf,hy=h/2+inf,hz=d/2+inf,c=[q[0],q[1],q[2]],ox=o[0],oy=o[1];
+    function f(P0,U,V,r,shd){faces.push({P0:v3(c,P0),U:U,V:V,r:r,sh:shd,L:L})}
+    f([-hx,hy,hz],[2*hx,0,0],[0,-2*hy,0],{x:ox+d,y:oy+d,w:w,h:h},.92);
+    f([hx,hy,-hz],[-2*hx,0,0],[0,-2*hy,0],{x:ox+2*d+w,y:oy+d,w:w,h:h},.78);
+    f([-hx,hy,-hz],[0,0,2*hz],[0,-2*hy,0],{x:ox,y:oy+d,w:d,h:h},.8);
+    f([hx,hy,hz],[0,0,-2*hz],[0,-2*hy,0],{x:ox+d+w,y:oy+d,w:d,h:h},.8);
+    f([-hx,hy,-hz],[2*hx,0,0],[0,0,2*hz],{x:ox+d,y:oy,w:w,h:d},1);
+    f([-hx,-hy,hz],[2*hx,0,0],[0,0,-2*hz],{x:ox+d+w,y:oy,w:w,h:d},.6);
+  })});
+  var arr=[],K=[[0,0],[1,0],[1,1],[0,1]],T=[0,1,2,0,2,3];
+  faces.forEach(function(F){T.forEach(function(i){var a=K[i][0],b=K[i][1];arr.push(F.P0[0]+F.U[0]*a+F.V[0]*b,F.P0[1]+F.U[1]*a+F.V[1]*b,F.P0[2]+F.U[2]*a+F.V[2]*b,(F.r.x+a*F.r.w)/64,(F.r.y+b*F.r.h)/64,F.sh)})});
+  nBase=faces.filter(function(F){return F.L===0}).length*6;nVert=faces.length*6;
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(arr),gl.STATIC_DRAW);
+}
+function eyePos(){var cp=Math.cos(cam.pitch);return [TGT[0]+cam.dist*Math.sin(cam.yaw)*cp,TGT[1]+cam.dist*Math.sin(cam.pitch),TGT[2]+cam.dist*Math.cos(cam.yaw)*cp]}
+function mmul(a,b){var o=new Float32Array(16);for(var i=0;i<4;i++)for(var j=0;j<4;j++){var s=0;for(var k=0;k<4;k++)s+=a[k*4+j]*b[i*4+k];o[i*4+j]=s}return o}
+function camMat(asp){
+  var e=eyePos(),f=nrm([TGT[0]-e[0],TGT[1]-e[1],TGT[2]-e[2]]),r=nrm(crs(f,[0,1,0])),u=crs(r,f),n=1,fa=400,t=1/Math.tan(FOV);
+  var pr=new Float32Array([t/asp,0,0,0, 0,t,0,0, 0,0,(fa+n)/(n-fa),-1, 0,0,2*fa*n/(n-fa),0]);
+  var vw=new Float32Array([r[0],u[0],-f[0],0, r[1],u[1],-f[1],0, r[2],u[2],-f[2],0, -dot(r,e),-dot(u,e),dot(f,e),1]);
+  return mmul(pr,vw)}
+function render(){rq=0;if(!gl||!glc.clientWidth)return;
+  var w=glc.width,h=glc.height;gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  if(builtSlim!==slim||!nVert)buildGeo();
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  if(texDirty){gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,sk);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);texDirty=false}
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  var lp=gl.getAttribLocation(prog,'p'),lt=gl.getAttribLocation(prog,'t'),ls=gl.getAttribLocation(prog,'s');
+  gl.enableVertexAttribArray(lp);gl.enableVertexAttribArray(lt);gl.enableVertexAttribArray(ls);
+  gl.vertexAttribPointer(lp,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(lt,2,gl.FLOAT,false,24,12);gl.vertexAttribPointer(ls,1,gl.FLOAT,false,24,20);
+  gl.uniformMatrix4fv(gl.getUniformLocation(prog,'m'),false,camMat(w/h));gl.uniform1i(gl.getUniformLocation(prog,'k'),0);
+  gl.uniform1f(gl.getUniformLocation(prog,'ub'),1);gl.drawArrays(gl.TRIANGLES,0,nBase);
+  gl.uniform1f(gl.getUniformLocation(prog,'ub'),0);gl.drawArrays(gl.TRIANGLES,nBase,nVert-nBase)}
+function need(){if(!rq&&gl)rq=requestAnimationFrame(render)}
+function layout3(){if(!gl)return;var d=Math.min(window.devicePixelRatio||1,2),w=glc.clientWidth,h=glc.clientHeight;if(!w)return;glc.width=Math.round(w*d);glc.height=Math.round(h*d);need()}
+function pick(cx,cy){
+  var r=glc.getBoundingClientRect(),x=(cx-r.left)/r.width*2-1,y=1-(cy-r.top)/r.height*2,asp=r.width/r.height;
+  var e=eyePos(),f=nrm([TGT[0]-e[0],TGT[1]-e[1],TGT[2]-e[2]]),rt=nrm(crs(f,[0,1,0])),u=crs(rt,f),tn=Math.tan(FOV);
+  var d=nrm(v3(v3(f,vs_(rt,x*tn*asp)),vs_(u,y*tn))),best=null,bt=1e9;
+  faces.forEach(function(F){if(F.L!==layer)return;var n=nrm(crs(F.U,F.V)),dn=dot(n,d);if(Math.abs(dn)<1e-6)return;
+    var t=dot([F.P0[0]-e[0],F.P0[1]-e[1],F.P0[2]-e[2]],n)/dn;if(t<=0||t>=bt)return;
+    var hp=v3(e,vs_(d,t)),rel=[hp[0]-F.P0[0],hp[1]-F.P0[1],hp[2]-F.P0[2]],a=dot(rel,F.U)/dot(F.U,F.U),b=dot(rel,F.V)/dot(F.V,F.V);
+    if(a<-.001||a>1.001||b<-.001||b>1.001)return;bt=t;best=[Math.min(F.r.x+F.r.w-1,Math.floor(F.r.x+a*F.r.w)),Math.min(F.r.y+F.r.h-1,Math.floor(F.r.y+b*F.r.h))]});
+  return best}
+chips('t3',T3,function(){return tool3},function(i){tool3=i});
+chips('ly',["Skin (base)","Outer layer"],function(){return layer},function(i){layer=i});
+function act(p){if(!p)return;var o=tool;
+  if(tool3===0||tool3===1){tool=tool3;put(p[0],p[1])}
+  else if(tool3===2){tool=2;flood(p[0],p[1])}
+  tool=o;texDirty=true;need()}
+var ptrs={},mode=null,lastP=null,pd0=0;
+glc.addEventListener('pointerdown',function(e){e.preventDefault();glc.setPointerCapture(e.pointerId);ptrs[e.pointerId]={x:e.clientX,y:e.clientY};var ids=Object.keys(ptrs);
+  if(ids.length>=2){mode='pinch';var a=ptrs[ids[0]],b=ptrs[ids[1]];pd0=Math.hypot(a.x-b.x,a.y-b.y);return}
+  if(tool3===4){mode='rot';return}
+  if(tool3===3){var p=pick(e.clientX,e.clientY);if(p){var d=sx.getImageData(p[0],p[1],1,1).data;if(d[3]){setCol([d[0],d[1],d[2]]);tool3=0;chips('t3',T3,function(){return tool3},function(i){tool3=i})}}mode='none';return}
+  var p2=pick(e.clientX,e.clientY);if(p2){snap();mode='paint';lastP=[e.clientX,e.clientY];act(p2);if(tool3===2){mode='none';refresh()}}else mode='rot'});
+glc.addEventListener('pointermove',function(e){var q=ptrs[e.pointerId];if(!q)return;e.preventDefault();var dx_=e.clientX-q.x,dy_=e.clientY-q.y;
+  if(mode==='pinch'){ptrs[e.pointerId]={x:e.clientX,y:e.clientY};var ids=Object.keys(ptrs);if(ids.length>=2){var a=ptrs[ids[0]],b=ptrs[ids[1]],dd=Math.hypot(a.x-b.x,a.y-b.y);if(pd0>0)cam.dist=Math.max(26,Math.min(140,cam.dist*pd0/dd));pd0=dd;need()}return}
+  if(mode==='rot'){cam.yaw-=dx_*.012;cam.pitch=Math.max(-1.4,Math.min(1.4,cam.pitch+dy_*.012));ptrs[e.pointerId]={x:e.clientX,y:e.clientY};need()}
+  else if(mode==='paint'){for(var i=1;i<=3;i++)act(pick(lastP[0]+(e.clientX-lastP[0])*i/3,lastP[1]+(e.clientY-lastP[1])*i/3));lastP=[e.clientX,e.clientY];ptrs[e.pointerId]={x:e.clientX,y:e.clientY}}});
+function up3(e){delete ptrs[e.pointerId];if(Object.keys(ptrs).length===0){if(mode==='paint')refresh();mode=null}}
+glc.addEventListener('pointerup',up3);glc.addEventListener('pointercancel',up3);
+window.addEventListener('resize',layout3);
 window.addEventListener('resize',layout);
-layout();pvUpdate();status();
-setTimeout(function(){if(window.skinview3d&&!viewer)pvUpdate()},1500);
+layout();layout3();buildGeo();pvUpdate();status();
 </script></body></html>
